@@ -252,6 +252,7 @@ public class MainActivity extends Activity {
 
     // UI elements
     private FrameLayout rootLayout;
+    private LinearLayout mainCol;
     private LiveBackdropView liveBackdrop;
     private VideoWallpaperView videoBackdrop;
     private ImageView bgViewA;
@@ -286,6 +287,7 @@ public class MainActivity extends Activity {
     // v5.0 state
     private static final int REQ_IMPORT_WP = 9001;
     private static final int REQ_PICK_ROM_FOLDER = 9002;
+    private static final String EXTRA_SKIP_BOOT = "skip_boot_anim";
     private static final String[] SORT_LABELS = { "RECENT", "MOST PLAYED", "A-Z" };
     private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 3_600_000L;
     private int currentAccentColor = COL_STEAM_BLUE;
@@ -363,6 +365,10 @@ public class MainActivity extends Activity {
     private TextView wpProgressText;
     private TextView wpFooterView;
     private boolean wpOpen = false;
+    private boolean wpReturnToMenu = false;
+    private int wpReturnScreen = MENU_DISPLAY;
+    private int wpReturnIndex = 0;
+    private int wpReturnRootIndex = 0;
     private int wpCatIndex = 0;
     private int wpFocusIndex = 0;
     private int wpCols = 3;
@@ -381,7 +387,6 @@ public class MainActivity extends Activity {
     private int sfxTabId;
     private int sfxMenuOpenId;
     private int sfxMenuBackId;
-    private BootVideoView activeBootVideo = null;
     private BootSplashView activeBootSplash = null;
     private MediaPlayer bootSoundPlayer = null;
     private boolean soundPoolReady = false;
@@ -501,7 +506,10 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState == null && !startupSplashShown) {
             startupSplashShown = true;
-            if (DeXAutoService.isBootAnimEnabled(this)) {
+            boolean skipBoot = getIntent() != null && getIntent().getBooleanExtra(EXTRA_SKIP_BOOT, false);
+            if (skipBoot) {
+                getIntent().removeExtra(EXTRA_SKIP_BOOT);
+            } else if (DeXAutoService.isBootAnimEnabled(this)) {
                 showStartupSplash();
             }
         }
@@ -915,7 +923,7 @@ public class MainActivity extends Activity {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
             mp.setAudioAttributes(attrs);
-            mp.setVolume(0.78f, 0.78f);
+            mp.setVolume(0.62f, 0.62f);
             mp.setOnCompletionListener(p -> releaseBootSound());
             mp.setOnErrorListener((p, what, extra) -> {
                 releaseBootSound();
@@ -940,78 +948,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void resetMainReveal() {
+        if (mainCol != null) {
+            mainCol.setAlpha(1f);
+            mainCol.setScaleX(1f);
+            mainCol.setScaleY(1f);
+            mainCol.setTranslationY(0f);
+        }
+        if (topAccentBar != null) {
+            topAccentBar.setAlpha(1f);
+        }
+    }
+
+    private void applyBootReveal(float t) {
+        if (mainCol != null) {
+            mainCol.setAlpha(t);
+            float sc = 0.968f + 0.032f * t;
+            mainCol.setScaleX(sc);
+            mainCol.setScaleY(sc);
+            mainCol.setTranslationY(dp(12) * (1f - t));
+        }
+        if (topAccentBar != null) {
+            topAccentBar.setAlpha(t);
+        }
+    }
+
     private void releaseBootIntro() {
         releaseBootSound();
-        if (activeBootVideo != null) {
-            activeBootVideo.cancelSilently();
-            if (rootLayout != null) rootLayout.removeView(activeBootVideo);
-            activeBootVideo = null;
-        }
         if (activeBootSplash != null) {
             activeBootSplash.cancelSilently();
             if (rootLayout != null) rootLayout.removeView(activeBootSplash);
             activeBootSplash = null;
         }
+        resetMainReveal();
     }
 
     private void showStartupSplash() {
         if (rootLayout == null) return;
         releaseBootIntro();
-        if (videoBackdrop != null) {
-            videoBackdrop.setPlaying(false);
-        }
 
-        final BootVideoView[] vRef = new BootVideoView[1];
-        BootVideoView video = new BootVideoView(
-            this,
-            R.raw.boot_anim,
-            DeXAutoService.isUiSoundsEnabled(this),
-            () -> {
-                if (rootLayout != null && vRef[0] != null) {
-                    rootLayout.removeView(vRef[0]);
-                }
-                if (activeBootVideo == vRef[0]) {
-                    activeBootVideo = null;
-                }
-                applyBackdropMode();
-            },
-            () -> {
-                if (rootLayout != null && vRef[0] != null) {
-                    rootLayout.removeView(vRef[0]);
-                }
-                if (activeBootVideo == vRef[0]) {
-                    activeBootVideo = null;
-                }
-                showProceduralBootSplash();
-            }
-        );
-        vRef[0] = video;
-        activeBootVideo = video;
-        rootLayout.addView(video, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        video.start();
-        startupChimePlayed = true;
-    }
-
-    private void showProceduralBootSplash() {
-        if (rootLayout == null) return;
-        releaseBootIntro();
-
-        String sub = isExternalDisplay() ? "DEX GAMING MODE" : "HANDHELD GAMING MODE";
-        String ver = "v" + getAppVersionName();
         final BootSplashView[] ref = new BootSplashView[1];
-        BootSplashView splash = new BootSplashView(this, sub, ver, () -> {
-            releaseBootSound();
-            if (rootLayout != null && ref[0] != null) {
-                rootLayout.removeView(ref[0]);
-            }
-            if (activeBootSplash == ref[0]) {
-                activeBootSplash = null;
-            }
-            applyBackdropMode();
-        });
+        BootSplashView splash = new BootSplashView(
+            this,
+            () -> {
+                releaseBootSound();
+                if (rootLayout != null && ref[0] != null) {
+                    rootLayout.removeView(ref[0]);
+                }
+                if (activeBootSplash == ref[0]) {
+                    activeBootSplash = null;
+                }
+                resetMainReveal();
+            },
+            this::applyBootReveal
+        );
         ref[0] = splash;
         activeBootSplash = splash;
+        applyBootReveal(0f);
         rootLayout.addView(splash, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         splash.start();
@@ -1272,7 +1265,7 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
         // Layer 3: Edge-to-edge SteamOS shell
-        LinearLayout mainCol = new LinearLayout(this);
+        mainCol = new LinearLayout(this);
         mainCol.setOrientation(LinearLayout.VERTICAL);
         rootLayout.addView(mainCol, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1600,7 +1593,7 @@ public class MainActivity extends Activity {
                 videoBackdrop.setVisibility(View.VISIBLE);
                 videoBackdrop.setAlpha(1.0f);
                 videoBackdrop.setVideoPath(videoPath);
-                videoBackdrop.setPlaying(activeBootVideo == null);
+                videoBackdrop.setPlaying(true);
                 if (scrimV != null) scrimV.setAlpha(0.55f);
                 if (scrimL != null) scrimL.setAlpha(0.28f);
             } else {
@@ -1627,7 +1620,7 @@ public class MainActivity extends Activity {
                 videoBackdrop.setVisibility(View.VISIBLE);
                 videoBackdrop.setAlpha(0.62f);
                 videoBackdrop.setVideoPath(videoPath);
-                videoBackdrop.setPlaying(activeBootVideo == null);
+                videoBackdrop.setPlaying(true);
             } else {
                 if (videoBackdrop != null) {
                     videoBackdrop.setPlaying(false);
@@ -2027,6 +2020,7 @@ public class MainActivity extends Activity {
             case MENU_DISPLAY:
                 if (menuTitleView != null) menuTitleView.setText("DISPLAY & WALLPAPER");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
+                menuEntries.add(new MenuEntry("bg_mode", "Wallpaper Mode", bgMode != 2, bgLabel, "STATIC"));
                 menuEntries.add(new MenuEntry("live_wp", "Live Wallpapers", wpIsVideo, "VIDEO", "XMB"));
                 menuEntries.add(new MenuEntry("import_wp", "Import Local .mp4", false, "PICK", "PICK"));
                 menuEntries.add(new MenuEntry("xmb_theme", "XMB Wave Theme", xmbTheme != 0, LiveBackdropView.THEME_NAMES[xmbTheme].toUpperCase(Locale.US), "NOIR"));
@@ -2036,7 +2030,6 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("boot_anim", "Boot Animation", bootAnim, "ON", "OFF"));
                 menuEntries.add(new MenuEntry("replay_boot", "Replay Boot Intro", false, "PLAY", "PLAY"));
                 menuEntries.add(new MenuEntry("bright_slider", "Screen Brightness", brightPct >= 0, brightBadge, brightBadge));
-                menuEntries.add(new MenuEntry("bg_mode", "Wallpaper Mode", bgMode != 2, bgLabel, "STATIC"));
                 if (isDexBuild()) {
                     menuEntries.add(new MenuEntry("disp_mode", "Display Mode", isFullscreenRequested, "FULL", "WIN"));
                     menuEntries.add(new MenuEntry("auto_hdmi", "Auto-Launch on HDMI", autoHdmi, "ON", "OFF"));
@@ -2406,6 +2399,10 @@ public class MainActivity extends Activity {
                 showRestoreBackupDialog();
                 break;
             case "live_wp":
+                wpReturnToMenu = true;
+                wpReturnScreen = menuScreen;
+                wpReturnIndex = menuIndex;
+                wpReturnRootIndex = menuRootIndex;
                 closeQuickMenu(false);
                 openWallpaperPicker();
                 break;
@@ -2510,11 +2507,18 @@ public class MainActivity extends Activity {
     }
 
     private void restartLauncher() {
+        restartLauncher(false);
+    }
+
+    private void restartLauncher(boolean skipBootAnim) {
         try {
             if (liveBackdrop != null) liveBackdrop.setRunning(false);
             if (videoBackdrop != null) videoBackdrop.releasePlayer();
             Intent intent = new Intent(this, getClass());
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            if (skipBootAnim) {
+                intent.putExtra(EXTRA_SKIP_BOOT, true);
+            }
             ActivityOptions opts = ActivityOptions.makeBasic();
             Display d = getDisplay();
             if (d != null) {
@@ -2635,20 +2639,37 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showEditTitleDialog(final AppEntry entry) {
-        final EditText input = new EditText(this);
+    private EditText makeDialogInput(String hint, String initialText) {
+        EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setHint("Blank resets to default");
+        input.setHint(hint);
         input.setTextColor(COL_TEXT);
-        input.setHintTextColor(COL_MUTED);
-        input.setText(DeXAutoService.getCustomTitle(this, entry.pkg));
+        input.setHintTextColor(Color.parseColor("#FF8A98A8"));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        input.setPadding(dp(14), dp(11), dp(14), dp(11));
+        input.setBackground(roundBg(Color.parseColor("#FF141B24"), 8, COL_STEAM_HAIRLINE, 1));
+        if (initialText != null) {
+            input.setText(initialText);
+            input.setSelection(initialText.length());
+        }
+        return input;
+    }
+
+    private FrameLayout wrapDialogInput(EditText input) {
         FrameLayout wrap = new FrameLayout(this);
-        wrap.setPadding(dp(18), dp(8), dp(18), 0);
-        wrap.addView(input);
+        wrap.setPadding(dp(18), dp(12), dp(18), dp(4));
+        wrap.addView(input, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    private void showEditTitleDialog(final AppEntry entry) {
+        final EditText input = makeDialogInput("Blank resets to default",
+            DeXAutoService.getCustomTitle(this, entry.pkg));
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Edit Display Title")
             .setMessage("Customize label for " + entry.title + ". Leave blank to reset.")
-            .setView(wrap)
+            .setView(wrapDialogInput(input))
             .setPositiveButton("Save", (d, w) -> {
                 DeXAutoService.setCustomTitle(this, entry.pkg, input.getText().toString());
                 scanLibraryAsync();
@@ -2659,19 +2680,12 @@ public class MainActivity extends Activity {
     }
 
     private void showEditTagDialog(final AppEntry entry) {
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("e.g. DOLPHIN, PEANUTS NATIVE, RECOMP");
-        input.setTextColor(COL_TEXT);
-        input.setHintTextColor(COL_MUTED);
-        input.setText(DeXAutoService.getCustomTag(this, entry.pkg));
-        FrameLayout wrap = new FrameLayout(this);
-        wrap.setPadding(dp(18), dp(8), dp(18), 0);
-        wrap.addView(input);
+        final EditText input = makeDialogInput("e.g. DOLPHIN, PEANUTS NATIVE, RECOMP",
+            DeXAutoService.getCustomTag(this, entry.pkg));
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Edit Platform Tag")
             .setMessage("Current badge: " + entry.tag + ". Leave blank to reset.")
-            .setView(wrap)
+            .setView(wrapDialogInput(input))
             .setPositiveButton("Save", (d, w) -> {
                 DeXAutoService.setCustomTag(this, entry.pkg, input.getText().toString());
                 scanLibraryAsync();
@@ -2812,7 +2826,7 @@ public class MainActivity extends Activity {
                     DeXAutoService.setBackdropMode(MainActivity.this, 0);
                     ui.post(() -> {
                         Toast.makeText(MainActivity.this, "Wallpaper imported — restarting...", Toast.LENGTH_SHORT).show();
-                        restartLauncher();
+                        restartLauncher(true);
                     });
                 } catch (final Throwable t) {
                     ui.post(() -> Toast.makeText(MainActivity.this,
@@ -2921,20 +2935,14 @@ public class MainActivity extends Activity {
     }
 
     private void showApiKeyDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("Paste SteamGridDB API key (blank to clear)");
+        final EditText input = makeDialogInput("Paste SteamGridDB API key (blank to clear)",
+            ArtworkScraper.getApiKey(this));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setSingleLine(true);
-        input.setText(ArtworkScraper.getApiKey(this));
-        int pad = dp(18);
-        FrameLayout wrap = new FrameLayout(this);
-        wrap.setPadding(pad, dp(8), pad, 0);
-        wrap.addView(input);
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("SteamGridDB API Key")
             .setMessage("Free key from steamgriddb.com/profile/preferences/api unlocks custom grids, heroes & logos. Without a key, zero-key Steam CDN fallback runs automatically.")
-            .setView(wrap)
+            .setView(wrapDialogInput(input))
             .setPositiveButton("Save & Scrape", (d, w) -> {
                 ArtworkScraper.setApiKey(this, input.getText().toString());
                 Toast.makeText(this,
@@ -4461,9 +4469,9 @@ public class MainActivity extends Activity {
         if (wpFooterView != null) {
             wpFooterView.setText(isPlayStationPad
                 ? "D-Pad: Browse   " + BULLET + "   Cross: Download & Apply   " + BULLET
-                    + "   L1 / R1: Category   " + BULLET + "   Circle: Close"
+                    + "   L1 / R1: Category   " + BULLET + "   Circle: Back"
                 : "D-Pad: Browse   " + BULLET + "   A: Download & Apply   " + BULLET
-                    + "   LB / RB: Category   " + BULLET + "   B: Close");
+                    + "   LB / RB: Category   " + BULLET + "   B: Back");
         }
         playSfx(sfxMenuOpenId, 0.52f, 1.0f);
         wpOverlay.setAlpha(0f);
@@ -4473,6 +4481,10 @@ public class MainActivity extends Activity {
     }
 
     private void closeWallpaperPicker() {
+        closeWallpaperPicker(true);
+    }
+
+    private void closeWallpaperPicker(boolean returnToPrevMenu) {
         if (wpDownloading) {
             wpCancelFlag.set(true);
             wpDownloading = false;
@@ -4480,11 +4492,24 @@ public class MainActivity extends Activity {
         if (wpOpen) {
             playSfx(sfxMenuBackId, 0.48f, 1.0f);
         }
+        boolean reopenMenu = returnToPrevMenu && wpReturnToMenu;
+        wpReturnToMenu = false;
         wpOpen = false;
         wpFetchGen++;
         if (wpProgressWrap != null) wpProgressWrap.setVisibility(View.GONE);
         if (wpOverlay != null) wpOverlay.setVisibility(View.GONE);
         if (wpThumbCache != null) wpThumbCache.evictAll();
+        if (reopenMenu && menuOverlay != null) {
+            menuOpen = true;
+            menuScreen = wpReturnScreen;
+            menuRootIndex = wpReturnRootIndex;
+            menuIndex = wpReturnIndex;
+            updateTelemetry();
+            renderMenuScreen();
+            menuOverlay.setAlpha(1f);
+            menuCard.setTranslationX(0f);
+            menuOverlay.setVisibility(View.VISIBLE);
+        }
     }
 
     private void updateWallpaperStatusLine() {
@@ -4760,8 +4785,8 @@ public class MainActivity extends Activity {
                 DeXAutoService.setBackdropMode(this, 0);
             }
             Toast.makeText(this, "Switched to PS3 XMB Wave Noir — restarting...", Toast.LENGTH_SHORT).show();
-            closeWallpaperPicker();
-            restartLauncher();
+            closeWallpaperPicker(false);
+            restartLauncher(true);
             return;
         }
 
@@ -4806,8 +4831,8 @@ public class MainActivity extends Activity {
                         String.format(Locale.US, "Cached %s (%.1f MB) — restarting...",
                             item.title, saved.length() / (1024f * 1024f)),
                         Toast.LENGTH_SHORT).show();
-                    closeWallpaperPicker();
-                    restartLauncher();
+                    closeWallpaperPicker(false);
+                    restartLauncher(true);
                 });
             } catch (InterruptedException ignored) {
                 ui.post(() -> {
@@ -4902,13 +4927,12 @@ public class MainActivity extends Activity {
         int kc = event.getKeyCode();
         int action = event.getAction();
 
-        if (activeBootVideo != null || activeBootSplash != null) {
+        if (activeBootSplash != null) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_BUTTON_B
                     || kc == KeyEvent.KEYCODE_ENTER || kc == KeyEvent.KEYCODE_DPAD_CENTER
                     || kc == KeyEvent.KEYCODE_BUTTON_START) {
-                    if (activeBootVideo != null) activeBootVideo.dismissFast();
-                    if (activeBootSplash != null) activeBootSplash.dismissFast();
+                    activeBootSplash.dismissFast();
                 }
             }
             return true;

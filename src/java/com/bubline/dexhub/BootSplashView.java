@@ -16,71 +16,139 @@ import android.graphics.Typeface;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
+/**
+ * Minimalist, quiet 2000s-console-inspired boot intro (PS2 / GameCube / PSP / Wii vibe).
+ *
+ * Uses true alpha-composited scrim dissolve + a coordinated RevealListener callback so the
+ * live launcher dashboard lifts seamlessly through the mist with zero black flash or hard cut.
+ */
 public class BootSplashView extends View {
 
-    private static final int TOTAL_MS = 6500;
-    private static final int PARTICLE_COUNT = 36;
+    public interface RevealListener {
+        /** Called smoothly as the intro hands off to the live launcher UI (0 = hidden, 1 = visible). */
+        void onRevealProgress(float t);
+    }
+
+    private static final int TOTAL_MS = 5200;
+    private static final int MOTE_COUNT = 16;
+
+    // Dissolve window: emblem & text soften ahead of scrim while launcher glides in underneath.
+    private static final float REVEAL_START = 0.68f;
+    private static final float SCRIM_OUT_START = 0.72f;
 
     private final float density;
     private final float spScale;
-    private final String subtitle;
-    private final String versionLabel;
     private final Runnable onFinished;
+    private final RevealListener revealListener;
 
     private ValueAnimator masterAnim;
+    private ValueAnimator skipAnim;
     private float progress = 0f;
+    private float skipFade = 0f; // 0 = normal playback, 1 = dismissed
+    private float startRevealAtSkip = 0f;
     private boolean finished = false;
     private boolean dismissing = false;
 
-    // Seeded orbital particle data: angle, baseRadiusNorm, speedNorm, sizeDp, phase, isBright
-    private final float[] pAngle = new float[PARTICLE_COUNT];
-    private final float[] pRadius = new float[PARTICLE_COUNT];
-    private final float[] pSpeed = new float[PARTICLE_COUNT];
-    private final float[] pSize = new float[PARTICLE_COUNT];
-    private final float[] pPhase = new float[PARTICLE_COUNT];
-    private final boolean[] pBright = new boolean[PARTICLE_COUNT];
+    // Seeded ambient dust motes (very subtle, slow drift)
+    private final float[] mX = new float[MOTE_COUNT];
+    private final float[] mY = new float[MOTE_COUNT];
+    private final float[] mDriftX = new float[MOTE_COUNT];
+    private final float[] mDriftY = new float[MOTE_COUNT];
+    private final float[] mSize = new float[MOTE_COUNT];
+    private final float[] mPhase = new float[MOTE_COUNT];
+    private final float[] mWeight = new float[MOTE_COUNT];
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmpRect = new RectF();
-    private final RectF clipRect = new RectF();
+    private final RectF glassRect = new RectF();
+    private final Path tmpPath = new Path();
     private final Path clipPath = new Path();
-    private final Path triPath = new Path();
-    private final Path dPath = new Path();
-    private final Path sheenPath = new Path();
 
-    public BootSplashView(Context context, String subtitle, String versionLabel, Runnable onFinished) {
+    // Cached static shaders regenerated only when view size changes
+    private int lastW = 0;
+    private int lastH = 0;
+    private RadialGradient baseGlowShader;
+    private android.graphics.Bitmap bgBitmap;
+
+    private void ensureBackdropBitmap(int w, int h, float cx, float cy) {
+        if (bgBitmap != null && lastW == w && lastH == h) return;
+        if (bgBitmap != null) {
+            bgBitmap.recycle();
+            bgBitmap = null;
+        }
+        lastW = w;
+        lastH = h;
+        // Render at quarter-res with ordered dithering so the dark midnight glow has zero 8-bit banding.
+        int bw = Math.max(64, w / 4);
+        int bh = Math.max(64, h / 4);
+        float bcx = cx * 0.25f;
+        float bcy = cy * 0.25f;
+        float br = Math.max(bw, bh) * 0.65f;
+        int[] px = new int[bw * bh];
+        long s = 13379001L;
+        for (int y = 0; y < bh; y++) {
+            float dy = (y - bcy) / Math.max(1f, br);
+            for (int x = 0; x < bw; x++) {
+                float dx = (x - bcx) / Math.max(1f, br);
+                float d = (float) Math.sqrt(dx * dx + dy * dy);
+                if (d > 1f) d = 1f;
+                float inv = 1f - d;
+                float glow = inv * inv * (0.65f + 0.35f * inv);
+                s = s * 6364136223846793005L + 1442695040888963407L;
+                float dither = (((s >>> 48) & 0xFF) / 255f - 0.5f) * 1.15f;
+                int r = Math.max(0, Math.min(255, Math.round(5f + 13f * glow + dither)));
+                int g = Math.max(0, Math.min(255, Math.round(7f + 18f * glow + dither)));
+                int b = Math.max(0, Math.min(255, Math.round(12f + 27f * glow + dither)));
+                px[y * bw + x] = Color.rgb(r, g, b);
+            }
+        }
+        bgBitmap = android.graphics.Bitmap.createBitmap(px, bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+
+    public BootSplashView(Context context, Runnable onFinished, RevealListener revealListener) {
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
         this.spScale = context.getResources().getDisplayMetrics().scaledDensity;
-        this.subtitle = (subtitle != null) ? subtitle : "GAMING MODE";
-        this.versionLabel = (versionLabel != null) ? versionLabel : "";
         this.onFinished = onFinished;
+        this.revealListener = revealListener;
 
         setClickable(true);
         setFocusable(false);
         setFocusableInTouchMode(false);
         setDefaultFocusHighlightEnabled(false);
 
+        paint.setDither(true);
+        strokePaint.setDither(true);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        textPaint.setTextAlign(Paint.Align.CENTER);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        long seed = 4815162342L;
-        for (int i = 0; i < PARTICLE_COUNT; i++) {
+        Typeface lightTf;
+        try {
+            lightTf = Typeface.create("sans-serif-light", Typeface.NORMAL);
+        } catch (Throwable ignored) {
+            lightTf = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL);
+        }
+        titlePaint.setTypeface(lightTf);
+        titlePaint.setTextAlign(Paint.Align.CENTER);
+
+        long seed = 20010914L;
+        for (int i = 0; i < MOTE_COUNT; i++) {
             float r1 = nextRand(seed); seed = advance(seed);
             float r2 = nextRand(seed); seed = advance(seed);
             float r3 = nextRand(seed); seed = advance(seed);
             float r4 = nextRand(seed); seed = advance(seed);
             float r5 = nextRand(seed); seed = advance(seed);
-            pAngle[i] = r1 * (float) (Math.PI * 2.0);
-            pRadius[i] = 0.08f + r2 * 0.24f;
-            pSpeed[i] = 0.14f + r3 * 0.34f;
-            pSize[i] = 1.6f + r4 * 3.8f;
-            pPhase[i] = r5 * (float) (Math.PI * 2.0);
-            pBright[i] = (i % 3 == 0);
+            float r6 = nextRand(seed); seed = advance(seed);
+            mX[i] = 0.08f + r1 * 0.84f;
+            mY[i] = 0.14f + r2 * 0.72f;
+            mDriftX[i] = (r3 - 0.5f) * 0.036f;
+            mDriftY[i] = -(0.015f + r4 * 0.042f);
+            mSize[i] = 1.0f + r5 * 2.1f;
+            mPhase[i] = r6 * (float) (Math.PI * 2.0);
+            mWeight[i] = 0.35f + r4 * 0.65f;
         }
 
         setOnClickListener(new OnClickListener() {
@@ -116,16 +184,19 @@ public class BootSplashView extends View {
         return clamp01((p - a) / Math.max(0.0001f, b - a));
     }
 
+    private static float easeOutQuint(float t) {
+        float inv = 1f - t;
+        float i2 = inv * inv;
+        return 1f - i2 * i2 * inv;
+    }
+
     private static float easeOutCubic(float t) {
         float inv = 1f - t;
         return 1f - inv * inv * inv;
     }
 
-    private static float easeOutBack(float t) {
-        float c1 = 1.70158f;
-        float c3 = c1 + 1f;
-        float u = t - 1f;
-        return 1f + c3 * u * u * u + c1 * u * u;
+    private static float easeInOutSine(float t) {
+        return 0.5f - 0.5f * (float) Math.cos(Math.PI * t);
     }
 
     private static float easeInOutCubic(float t) {
@@ -133,13 +204,15 @@ public class BootSplashView extends View {
     }
 
     public void start() {
-        if (masterAnim != null) masterAnim.cancel();
+        cancelAnims();
         finished = false;
         dismissing = false;
         progress = 0f;
-        setAlpha(1f);
-        setScaleX(1f);
-        setScaleY(1f);
+        skipFade = 0f;
+        startRevealAtSkip = 0f;
+        if (revealListener != null) {
+            revealListener.onRevealProgress(0f);
+        }
 
         masterAnim = ValueAnimator.ofFloat(0f, 1f);
         masterAnim.setDuration(TOTAL_MS);
@@ -147,13 +220,11 @@ public class BootSplashView extends View {
         masterAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
+                if (dismissing || finished) return;
                 progress = ((Float) animation.getAnimatedValue()).floatValue();
-                if (progress >= 0.85f) {
-                    float out = easeInOutCubic(range(progress, 0.85f, 1.0f));
-                    setAlpha(1f - out);
-                    float s = 1f + out * 0.055f;
-                    setScaleX(s);
-                    setScaleY(s);
+                float revealT = easeInOutCubic(range(progress, REVEAL_START, 1.0f));
+                if (revealListener != null) {
+                    revealListener.onRevealProgress(revealT);
                 }
                 invalidate();
             }
@@ -161,7 +232,9 @@ public class BootSplashView extends View {
         masterAnim.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                finishOnce();
+                if (!dismissing) {
+                    finishOnce();
+                }
             }
         });
         masterAnim.start();
@@ -170,25 +243,59 @@ public class BootSplashView extends View {
     public void dismissFast() {
         if (dismissing || finished) return;
         dismissing = true;
-        if (masterAnim != null) masterAnim.cancel();
-        animate().alpha(0f).scaleX(1.03f).scaleY(1.03f).setDuration(180L)
-            .withEndAction(new Runnable() {
-                @Override
-                public void run() {
-                    finishOnce();
+        startRevealAtSkip = easeInOutCubic(range(progress, REVEAL_START, 1.0f));
+        if (masterAnim != null) {
+            masterAnim.cancel();
+            masterAnim = null;
+        }
+        skipAnim = ValueAnimator.ofFloat(0f, 1f);
+        skipAnim.setDuration(260L);
+        skipAnim.setInterpolator(new LinearInterpolator());
+        skipAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float raw = ((Float) animation.getAnimatedValue()).floatValue();
+                skipFade = easeInOutSine(raw);
+                float rev = startRevealAtSkip + (1f - startRevealAtSkip) * skipFade;
+                if (revealListener != null) {
+                    revealListener.onRevealProgress(rev);
                 }
-            }).start();
+                invalidate();
+            }
+        });
+        skipAnim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                finishOnce();
+            }
+        });
+        skipAnim.start();
     }
 
     public void cancelSilently() {
         finished = true;
-        if (masterAnim != null) masterAnim.cancel();
-        animate().cancel();
+        dismissing = true;
+        cancelAnims();
+    }
+
+    private void cancelAnims() {
+        if (masterAnim != null) {
+            masterAnim.cancel();
+            masterAnim = null;
+        }
+        if (skipAnim != null) {
+            skipAnim.cancel();
+            skipAnim = null;
+        }
     }
 
     private void finishOnce() {
         if (finished) return;
         finished = true;
+        cancelAnims();
+        if (revealListener != null) {
+            revealListener.onRevealProgress(1f);
+        }
         if (onFinished != null) {
             onFinished.run();
         }
@@ -196,9 +303,10 @@ public class BootSplashView extends View {
 
     @Override
     protected void onDetachedFromWindow() {
-        if (masterAnim != null) {
-            masterAnim.cancel();
-            masterAnim = null;
+        cancelAnims();
+        if (bgBitmap != null) {
+            bgBitmap.recycle();
+            bgBitmap = null;
         }
         super.onDetachedFromWindow();
     }
@@ -212,229 +320,234 @@ public class BootSplashView extends View {
         float cx = w * 0.5f;
         float minDim = Math.min(w, h);
         boolean compact = minDim < dp(560);
-        float emblemSz = compact ? dp(84) : dp(108);
-        float cy = h * 0.43f;
+        float cy = h * (compact ? 0.44f : 0.45f);
         float p = progress;
 
-        // 1. Deep obsidian base
-        canvas.drawColor(Color.parseColor("#FF05080D"));
+        // Separate fade curves for clean mist-like handoff over the live launcher
+        float skipMult = 1f - skipFade;
+        float scrimAlpha = (1f - easeInOutSine(range(p, SCRIM_OUT_START, 1.0f))) * skipMult;
+        float contentFadeOut = (1f - easeInOutCubic(range(p, 0.69f, 0.90f))) * skipMult;
+        float exhaleScale = 1f + 0.048f * easeInOutSine(range(p, 0.68f, 0.94f));
 
-        // 2. Expanding Steam-Blue + Ice-Cyan radial aurora bloom
-        float bloomIn = easeOutCubic(range(p, 0.0f, 0.45f));
-        float bloomPulse = 0.90f + 0.10f * (float) Math.sin(p * Math.PI * 5.0);
-        float bloomR = minDim * (0.34f + bloomIn * 0.36f) * bloomPulse;
+        ensureBackdropBitmap(w, h, cx, cy);
+
+        // 1. Quiet deep midnight backdrop dissolving smoothly to transparent over live launcher
+        int bgA = Math.round(255f * scrimAlpha);
+        if (bgA > 1 && bgBitmap != null) {
+            paint.setFilterBitmap(true);
+            paint.setAlpha(bgA);
+            tmpRect.set(0f, 0f, w, h);
+            canvas.drawBitmap(bgBitmap, null, tmpRect, paint);
+            paint.setAlpha(255);
+        }
+
+        if (contentFadeOut <= 0.004f) {
+            return;
+        }
+
+        // 2. Soft breathing moonlight-slate ambient halo behind the emblem (no loud neon)
+        float wakeIn = easeOutCubic(range(p, 0.00f, 0.36f));
+        float breath = 0.92f + 0.08f * (float) Math.sin(p * Math.PI * 2.2);
+        float haloR = minDim * (0.28f + 0.14f * wakeIn) * breath;
         paint.setShader(new RadialGradient(
-            cx, cy, Math.max(1f, bloomR),
+            cx, cy, Math.max(1f, haloR),
             new int[] {
-                Color.argb(Math.round(92 * bloomIn), 26, 159, 255),
-                Color.argb(Math.round(40 * bloomIn), 102, 192, 244),
+                Color.argb(Math.round(52f * wakeIn * contentFadeOut), 148, 180, 218),
+                Color.argb(Math.round(22f * wakeIn * contentFadeOut), 96, 126, 168),
                 Color.TRANSPARENT
             },
-            new float[] { 0f, 0.45f, 1f },
+            new float[] { 0f, 0.48f, 1f },
             Shader.TileMode.CLAMP
         ));
-        canvas.drawCircle(cx, cy, bloomR, paint);
+        canvas.drawCircle(cx, cy, haloR, paint);
         paint.setShader(null);
 
-        // 3. 36 Orbital starlight particles drifting outward with gentle twinkle
-        float pFade = easeOutCubic(range(p, 0.02f, 0.25f)) * (1f - range(p, 0.78f, 0.98f));
-        if (pFade > 0.01f) {
-            for (int i = 0; i < PARTICLE_COUNT; i++) {
-                float dist = (pRadius[i] + p * pSpeed[i]) * Math.max(w, h) * 0.62f;
-                float ang = pAngle[i] + p * (pBright[i] ? 0.35f : -0.22f);
-                float px = cx + (float) Math.cos(ang) * dist;
-                float py = cy + (float) Math.sin(ang) * dist * 0.78f;
-                float twinkle = 0.45f + 0.55f * (float) Math.sin(p * 26f + pPhase[i]);
-                int a = Math.round(255f * pFade * twinkle * (pBright[i] ? 0.78f : 0.42f));
-                if (a <= 2) continue;
-                paint.setColor(pBright[i]
-                    ? Color.argb(a, 180, 232, 255)
-                    : Color.argb(a, 26, 159, 255));
-                canvas.drawCircle(px, py, dp(pSize[i]), paint);
+        // 3. Whisper-soft slow-drifting ambient dust motes (PSP / PS2 serenity)
+        float moteAlphaBase = easeOutCubic(range(p, 0.05f, 0.30f)) * contentFadeOut;
+        if (moteAlphaBase > 0.01f) {
+            for (int i = 0; i < MOTE_COUNT; i++) {
+                float mx = (mX[i] + mDriftX[i] * p) * w;
+                float my = (mY[i] + mDriftY[i] * p) * h;
+                float twinkle = 0.55f + 0.45f * (float) Math.sin(p * 8.5f + mPhase[i]);
+                int a = Math.round(56f * moteAlphaBase * twinkle * mWeight[i]);
+                if (a <= 1) continue;
+                paint.setColor(Color.argb(a, 198, 216, 238));
+                canvas.drawCircle(mx, my, dp(mSize[i]), paint);
             }
         }
 
-        // 4. Concentric counter-rotating orbital arc sweeps (0.04 -> 0.55)
-        float arcDraw = easeOutCubic(range(p, 0.04f, 0.44f));
-        float arcFade = 1f - range(p, 0.56f, 0.80f);
-        if (arcDraw > 0.01f && arcFade > 0.01f) {
-            float rOuter = emblemSz * (0.82f + 0.06f * (1f - arcDraw));
-            float rInner = emblemSz * (0.68f + 0.04f * (1f - arcDraw));
-            strokePaint.setStrokeWidth(dp(2.4f));
-            strokePaint.setColor(Color.argb(Math.round(180 * arcFade), 26, 159, 255));
-            tmpRect.set(cx - rOuter, cy - rOuter, cx + rOuter, cy + rOuter);
-            float start1 = -90f + p * 340f;
-            canvas.drawArc(tmpRect, start1, 130f * arcDraw, false, strokePaint);
-            canvas.drawArc(tmpRect, start1 + 180f, 130f * arcDraw, false, strokePaint);
+        // 4. Minimalist geometric emblem assembly (GameCube / PS2 / PSP translucent glass mark)
+        float markSize = compact ? dp(68) : dp(86);
+        float markHalf = markSize * 0.5f;
+        float corner = markSize * 0.23f;
 
-            strokePaint.setStrokeWidth(dp(1.5f));
-            strokePaint.setColor(Color.argb(Math.round(150 * arcFade), 102, 192, 244));
-            tmpRect.set(cx - rInner, cy - rInner, cx + rInner, cy + rInner);
-            float start2 = 40f - p * 380f;
-            canvas.drawArc(tmpRect, start2, 165f * arcDraw, false, strokePaint);
-            canvas.drawArc(tmpRect, start2 + 195f, 110f * arcDraw, false, strokePaint);
+        canvas.save();
+        canvas.translate(cx, cy - dp(compact ? 14 : 18));
+        canvas.scale(exhaleScale, exhaleScale);
+
+        // 4a. Subtle rounded glass tile cradle that materializes gently as segments lock in
+        float frameIn = easeOutCubic(range(p, 0.16f, 0.46f));
+        float frameA = frameIn * contentFadeOut;
+        if (frameA > 0.01f) {
+            glassRect.set(-markHalf, -markHalf, markHalf, markHalf);
+            paint.setShader(new LinearGradient(
+                -markHalf, -markHalf, markHalf, markHalf,
+                Color.argb(Math.round(54f * frameA), 198, 218, 240),
+                Color.argb(Math.round(18f * frameA), 74, 98, 128),
+                Shader.TileMode.CLAMP
+            ));
+            canvas.drawRoundRect(glassRect, corner, corner, paint);
+            paint.setShader(null);
+
+            strokePaint.setStrokeWidth(dp(1.0f));
+            strokePaint.setColor(Color.argb(Math.round(108f * frameA), 210, 224, 242));
+            canvas.drawRoundRect(glassRect, corner, corner, strokePaint);
         }
 
-        // 5. Dual shockwave energy rings bursting on chime hit (0.34 -> 0.74)
-        drawShockwave(canvas, cx, cy, minDim, p, 0.34f, 0.72f, 26, 159, 255, 2.8f);
-        drawShockwave(canvas, cx, cy, minDim, p, 0.41f, 0.78f, 102, 192, 244, 1.8f);
+        // 4b. Four sleek translucent segments gliding inward with quintic damping (zero bounce)
+        float strokeW = markSize * 0.095f;
+        strokePaint.setStrokeWidth(strokeW);
 
-        // 6. Glowing D▸ emblem card with elastic entrance + specular diagonal sheen
-        float embT = range(p, 0.16f, 0.44f);
-        if (embT > 0.001f) {
-            float embScale = Math.max(0.01f, easeOutBack(embT));
-            float embAlpha = clamp01(embT * 2.1f);
-            float half = emblemSz * 0.5f;
-            float corner = emblemSz * 0.24f;
-
+        // Left vertical frosted pillar (forms spine of minimalist D)
+        float tLeft = easeOutQuint(range(p, 0.08f, 0.36f));
+        if (tLeft > 0.005f) {
+            float offX = -dp(18) * (1f - tLeft);
+            float offY = dp(6) * (1f - tLeft);
+            float a = tLeft * contentFadeOut;
             canvas.save();
-            canvas.translate(cx, cy);
-            canvas.scale(embScale, embScale);
+            canvas.translate(offX, offY);
+            canvas.rotate(-6f * (1f - tLeft));
+            strokePaint.setColor(Color.argb(Math.round(235f * a), 232, 240, 250));
+            float x = -markSize * 0.18f;
+            float y = markSize * 0.21f;
+            canvas.drawLine(x, -y, x, y, strokePaint);
+            canvas.restore();
+        }
 
-            // Soft outer neon halo
-            float haloR = emblemSz * 0.92f;
+        // Top-right frosted glass arc
+        float tTop = easeOutQuint(range(p, 0.14f, 0.42f));
+        if (tTop > 0.005f) {
+            float offX = dp(14) * (1f - tTop);
+            float offY = -dp(14) * (1f - tTop);
+            float a = tTop * contentFadeOut;
+            canvas.save();
+            canvas.translate(offX, offY);
+            canvas.rotate(8f * (1f - tTop));
+            strokePaint.setColor(Color.argb(Math.round(220f * a), 214, 228, 244));
+            float x = -markSize * 0.18f;
+            float y = markSize * 0.21f;
+            tmpPath.reset();
+            tmpPath.moveTo(x, -y);
+            tmpPath.lineTo(x + markSize * 0.12f, -y);
+            tmpRect.set(x - markSize * 0.09f, -y, x + markSize * 0.39f, y);
+            tmpPath.arcTo(tmpRect, -90f, 92f, false);
+            canvas.drawPath(tmpPath, strokePaint);
+            canvas.restore();
+        }
+
+        // Bottom-right frosted glass arc
+        float tBot = easeOutQuint(range(p, 0.20f, 0.48f));
+        if (tBot > 0.005f) {
+            float offX = dp(14) * (1f - tBot);
+            float offY = dp(14) * (1f - tBot);
+            float a = tBot * contentFadeOut;
+            canvas.save();
+            canvas.translate(offX, offY);
+            canvas.rotate(-7f * (1f - tBot));
+            strokePaint.setColor(Color.argb(Math.round(205f * a), 192, 212, 236));
+            float x = -markSize * 0.18f;
+            float y = markSize * 0.21f;
+            tmpPath.reset();
+            tmpRect.set(x - markSize * 0.09f, -y, x + markSize * 0.39f, y);
+            tmpPath.arcTo(tmpRect, 90f, -92f, false);
+            tmpPath.moveTo(x + markSize * 0.12f, y);
+            tmpPath.lineTo(x, y);
+            canvas.drawPath(tmpPath, strokePaint);
+            canvas.restore();
+        }
+
+        // 4c. Quiet inner glowing diamond/pip settling into the center hollow (Wii/PSP calm light)
+        float tPip = easeOutQuint(range(p, 0.28f, 0.54f));
+        if (tPip > 0.005f) {
+            float a = tPip * contentFadeOut;
+            float pipPulse = 0.88f + 0.12f * (float) Math.sin(p * Math.PI * 3.0);
+            float pipR = markSize * 0.068f * (0.65f + 0.35f * tPip) * pipPulse;
+            float px = markSize * 0.02f;
+            // Tiny soft halo
             paint.setShader(new RadialGradient(
-                0f, 0f, haloR,
+                px, 0f, pipR * 3.2f,
                 new int[] {
-                    Color.argb(Math.round(115 * embAlpha), 26, 159, 255),
+                    Color.argb(Math.round(120f * a), 165, 200, 238),
                     Color.TRANSPARENT
                 },
                 null, Shader.TileMode.CLAMP
             ));
-            canvas.drawCircle(0f, 0f, haloR, paint);
+            canvas.drawCircle(px, 0f, pipR * 3.2f, paint);
             paint.setShader(null);
 
-            // Rounded emblem card gradient
-            clipRect.set(-half, -half, half, half);
+            // Crisp soft rounded diamond
+            paint.setColor(Color.argb(Math.round(235f * a), 218, 234, 250));
+            tmpPath.reset();
+            tmpPath.moveTo(px - pipR * 0.6f, -pipR * 0.9f);
+            tmpPath.lineTo(px + pipR * 1.1f, 0f);
+            tmpPath.lineTo(px - pipR * 0.6f, pipR * 0.9f);
+            tmpPath.close();
+            canvas.drawPath(tmpPath, paint);
+        }
+
+        // 4d. Single slow, gentle frosted specular sheen across the rounded glass tile
+        float sheenT = range(p, 0.38f, 0.60f);
+        if (frameA > 0.01f && sheenT > 0.005f && sheenT < 0.995f) {
+            canvas.save();
+            clipPath.reset();
+            glassRect.set(-markHalf, -markHalf, markHalf, markHalf);
+            clipPath.addRoundRect(glassRect, corner, corner, Path.Direction.CW);
+            canvas.clipPath(clipPath);
+            float sx = (-1.3f + sheenT * 2.6f) * markSize;
+            float sw = markSize * 0.38f;
+            float sheenA = (float) Math.sin(sheenT * Math.PI) * 58f * frameA;
             paint.setShader(new LinearGradient(
-                -half, -half, half, half,
-                Color.argb(Math.round(255 * embAlpha), 22, 118, 210),
-                Color.argb(Math.round(255 * embAlpha), 14, 34, 62),
-                Shader.TileMode.CLAMP
+                sx - sw, -markHalf, sx + sw, markHalf,
+                new int[] { Color.TRANSPARENT, Color.argb(Math.round(sheenA), 232, 242, 255), Color.TRANSPARENT },
+                null, Shader.TileMode.CLAMP
             ));
-            canvas.drawRoundRect(clipRect, corner, corner, paint);
+            canvas.drawRect(-markHalf, -markHalf, markHalf, markHalf, paint);
             paint.setShader(null);
-
-            // Crisp D▸ vector logo inside card
-            float glyphA = Math.round(255 * embAlpha);
-            strokePaint.setStrokeWidth(emblemSz * 0.115f);
-            strokePaint.setColor(Color.argb((int) glyphA, 255, 255, 255));
-            dPath.reset();
-            float dx = -emblemSz * 0.22f;
-            float dy = emblemSz * 0.24f;
-            dPath.moveTo(dx, -dy);
-            dPath.lineTo(dx + emblemSz * 0.08f, -dy);
-            tmpRect.set(dx - emblemSz * 0.14f, -dy, dx + emblemSz * 0.30f, dy);
-            dPath.arcTo(tmpRect, -90f, 180f, false);
-            dPath.lineTo(dx, dy);
-            dPath.close();
-            canvas.drawPath(dPath, strokePaint);
-
-            // Inner ice-cyan play triangle (▸)
-            paint.setColor(Color.argb((int) glyphA, 102, 224, 255));
-            triPath.reset();
-            float tx = emblemSz * 0.02f;
-            float th = emblemSz * 0.125f;
-            triPath.moveTo(tx - th * 0.55f, -th);
-            triPath.lineTo(tx + th * 0.95f, 0f);
-            triPath.lineTo(tx - th * 0.55f, th);
-            triPath.close();
-            canvas.drawPath(triPath, paint);
-
-            // Diagonal specular sheen sweeping across the emblem (primary + secondary gleam)
-            float sheenT1 = range(p, 0.42f, 0.62f);
-            float sheenT2 = range(p, 0.68f, 0.84f);
-            float sheenT = (sheenT1 > 0.001f && sheenT1 < 0.999f) ? sheenT1
-                : ((sheenT2 > 0.001f && sheenT2 < 0.999f) ? sheenT2 : 0f);
-            int sheenAlpha = (sheenT1 > 0.001f && sheenT1 < 0.999f) ? 145 : 105;
-            if (sheenT > 0.001f && sheenT < 0.999f) {
-                canvas.save();
-                clipPath.reset();
-                clipPath.addRoundRect(clipRect, corner, corner, Path.Direction.CW);
-                canvas.clipPath(clipPath);
-                float sx = (-1.4f + sheenT * 2.8f) * emblemSz;
-                float sw = emblemSz * 0.36f;
-                sheenPath.reset();
-                sheenPath.moveTo(sx, -half * 1.3f);
-                sheenPath.lineTo(sx + sw, -half * 1.3f);
-                sheenPath.lineTo(sx + sw - emblemSz * 0.45f, half * 1.3f);
-                sheenPath.lineTo(sx - emblemSz * 0.45f, half * 1.3f);
-                sheenPath.close();
-                paint.setShader(new LinearGradient(
-                    sx - sw, 0f, sx + sw, 0f,
-                    new int[] { Color.TRANSPARENT, Color.argb(sheenAlpha, 255, 255, 255), Color.TRANSPARENT },
-                    null, Shader.TileMode.CLAMP
-                ));
-                canvas.drawPath(sheenPath, paint);
-                paint.setShader(null);
-                canvas.restore();
-            }
-
-            // Crisp luminous border
-            strokePaint.setStrokeWidth(dp(1.8f));
-            strokePaint.setColor(Color.argb(Math.round(170 * embAlpha), 140, 215, 255));
-            canvas.drawRoundRect(clipRect, corner, corner, strokePaint);
             canvas.restore();
         }
 
-        // 7. Typography reveal: DREAMDECK + glowing divider + subtitle + version
-        float textT = easeOutCubic(range(p, 0.40f, 0.68f));
-        if (textT > 0.01f) {
-            float titleY = cy + emblemSz * 0.5f + dp(compact ? 42 : 52) + (1f - textT) * dp(18);
-            textPaint.setTextSize(sp(compact ? 25f : 34f));
-            textPaint.setLetterSpacing(0.10f + 0.14f * textT);
-            textPaint.setColor(Color.argb(Math.round(255 * textT), 255, 255, 255));
-            textPaint.setShadowLayer(dp(14), 0f, 0f, Color.argb(Math.round(150 * textT), 26, 159, 255));
-            canvas.drawText("DREAMDECK", cx, titleY, textPaint);
-            textPaint.clearShadowLayer();
+        canvas.restore();
 
-            // Glowing expanding light bar divider
-            float barY = titleY + dp(compact ? 14 : 18);
-            float barW = dp(compact ? 150 : 210) * easeOutCubic(range(p, 0.46f, 0.72f));
-            if (barW > 1f) {
+        // 5. Understated 2000s-era wordmark & hairline rule
+        float textIn = easeOutCubic(range(p, 0.32f, 0.62f));
+        float textA = textIn * contentFadeOut;
+        if (textA > 0.008f) {
+            float titleY = cy - dp(compact ? 14 : 18) + markHalf + dp(compact ? 36 : 44) + (1f - textIn) * dp(10);
+            titlePaint.setTextSize(sp(compact ? 21f : 27f));
+            titlePaint.setLetterSpacing(0.18f + 0.11f * textIn);
+            titlePaint.setColor(Color.argb(Math.round(240f * textA), 234, 240, 248));
+            titlePaint.setShadowLayer(dp(10), 0f, 0f, Color.argb(Math.round(62f * textA), 140, 174, 214));
+            canvas.drawText("DreamDeck", cx, titleY, titlePaint);
+            titlePaint.clearShadowLayer();
+
+            // Delicate horizontal hairline rule
+            float lineT = easeOutQuint(range(p, 0.40f, 0.66f));
+            float lineW = dp(compact ? 96 : 132) * lineT;
+            float lineY = titleY + dp(compact ? 13 : 16);
+            if (lineW > 1f) {
                 paint.setShader(new LinearGradient(
-                    cx - barW * 0.5f, barY, cx + barW * 0.5f, barY,
+                    cx - lineW * 0.5f, lineY, cx + lineW * 0.5f, lineY,
                     new int[] {
                         Color.TRANSPARENT,
-                        Color.argb(Math.round(230 * textT), 26, 159, 255),
-                        Color.argb(Math.round(255 * textT), 180, 232, 255),
-                        Color.argb(Math.round(230 * textT), 26, 159, 255),
+                        Color.argb(Math.round(92f * textA), 178, 200, 228),
                         Color.TRANSPARENT
                     },
-                    new float[] { 0f, 0.25f, 0.5f, 0.75f, 1f },
+                    new float[] { 0f, 0.5f, 1f },
                     Shader.TileMode.CLAMP
                 ));
-                canvas.drawRect(cx - barW * 0.5f, barY, cx + barW * 0.5f, barY + dp(2.0f), paint);
+                canvas.drawRect(cx - lineW * 0.5f, lineY, cx + lineW * 0.5f, lineY + Math.max(1f, dp(0.8f)), paint);
                 paint.setShader(null);
             }
-
-            float subT = easeOutCubic(range(p, 0.50f, 0.76f));
-            if (subT > 0.01f) {
-                float subY = barY + dp(compact ? 22 : 28);
-                textPaint.setTextSize(sp(compact ? 10.5f : 12.5f));
-                textPaint.setLetterSpacing(0.28f);
-                textPaint.setColor(Color.argb(Math.round(230 * subT), 102, 192, 244));
-                canvas.drawText(subtitle, cx, subY, textPaint);
-
-                if (!versionLabel.isEmpty()) {
-                    textPaint.setTextSize(sp(compact ? 9.5f : 10.5f));
-                    textPaint.setLetterSpacing(0.16f);
-                    textPaint.setColor(Color.argb(Math.round(145 * subT), 139, 146, 154));
-                    canvas.drawText(versionLabel, cx, subY + dp(compact ? 16 : 20), textPaint);
-                }
-            }
         }
-    }
-
-    private void drawShockwave(Canvas canvas, float cx, float cy, float minDim,
-                               float p, float a, float b, int r, int g, int bl, float maxWidthDp) {
-        float t = range(p, a, b);
-        if (t <= 0.001f || t >= 0.999f) return;
-        float eased = easeOutCubic(t);
-        float radius = minDim * (0.09f + eased * 0.44f);
-        float alpha = (1f - eased);
-        strokePaint.setStrokeWidth(dp(maxWidthDp * (1f - eased * 0.65f)));
-        strokePaint.setColor(Color.argb(Math.round(170 * alpha * alpha), r, g, bl));
-        canvas.drawCircle(cx, cy, radius, strokePaint);
     }
 }
