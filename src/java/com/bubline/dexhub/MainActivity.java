@@ -499,6 +499,7 @@ public class MainActivity extends Activity {
             showStartupSplash();
         }
 
+        ArtworkScraper.init(this);
         scanLibraryAsync();
         ui.postDelayed(this::maybeCheckUpdatesQuietly, 4000L);
 
@@ -791,7 +792,7 @@ public class MainActivity extends Activity {
                     if (low.contains("abxylute") || low.contains("s9")) {
                         foundName = "Abxylute S9";
                     } else if (low.contains("xbox")) {
-                        foundName = "Xbox Pad";
+                        foundName = "Xbox Gamepad";
                     } else {
                         String trimmed = raw.trim();
                         foundName = trimmed.length() > 14 ? trimmed.substring(0, 14) : trimmed;
@@ -814,14 +815,14 @@ public class MainActivity extends Activity {
     private void updateControllerGlyphs() {
         if (padPill != null) {
             if (connectedPadName != null && !isNarrow) {
-                padPill.setText("PAD: " + connectedPadName);
+                padPill.setText("GAMEPAD: " + connectedPadName);
                 padPill.setVisibility(View.VISIBLE);
             } else {
                 padPill.setVisibility(View.GONE);
             }
         }
         if (drawerPadView != null) {
-            drawerPadView.setText(connectedPadName != null ? ("PAD: " + connectedPadName) : "TOUCH MODE");
+            drawerPadView.setText(connectedPadName != null ? ("GAMEPAD: " + connectedPadName) : "TOUCH MODE");
         }
         if (l1Badge != null) l1Badge.setText(isPlayStationPad ? "L1" : "LB");
         if (r1Badge != null) r1Badge.setText(isPlayStationPad ? "R1" : "RB");
@@ -1267,7 +1268,7 @@ public class MainActivity extends Activity {
 
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        padPill = makeTelemetryPill("PAD");
+        padPill = makeTelemetryPill("GAMEPAD");
         padPill.setTextColor(COL_STEAM_ICE);
         padPill.setVisibility(View.GONE);
         topBar.addView(padPill);
@@ -1825,7 +1826,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams stLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         stLp2.rightMargin = dp(6);
         teleStrip.addView(drawerBatView, stLp2);
-        teleStrip.addView(drawerPadView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        teleStrip.addView(drawerPadView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
         menuCard.addView(teleStrip);
 
         View divider = new View(this);
@@ -2813,8 +2814,24 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
                 triggerAutoScrape(true);
             })
+            .setNeutralButton("Open API Page", (d, w) -> openUrlInBrowser("https://www.steamgriddb.com/profile/preferences/api"))
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    private void openUrlInBrowser(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ActivityOptions opts = ActivityOptions.makeBasic();
+            Display d = getDisplay();
+            if (d != null) {
+                opts.setLaunchDisplayId(d.getDisplayId());
+            }
+            startActivity(intent, opts.toBundle());
+        } catch (Throwable t) {
+            Toast.makeText(this, "Could not open browser: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void toggleFavoriteSelected() {

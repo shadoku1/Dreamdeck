@@ -2,6 +2,7 @@ package com.bubline.dexhub;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -59,6 +60,25 @@ public class ArtworkScraper {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static volatile boolean running = false;
+    private static volatile File appMediaRoot = null;
+
+    public static void init(Context ctx) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        File root = null;
+        try {
+            File ext = app.getExternalFilesDir("media");
+            if (ext != null && (ext.exists() || ext.mkdirs())) {
+                root = ext;
+            }
+        } catch (Throwable ignored) {}
+        if (root == null) {
+            File priv = new File(app.getFilesDir(), "media");
+            if (!priv.exists()) priv.mkdirs();
+            root = priv;
+        }
+        appMediaRoot = root;
+    }
 
     public static class MediaPaths {
         public final String portraitGrid;
@@ -180,7 +200,28 @@ public class ArtworkScraper {
             }
         } catch (Throwable ignored) {}
 
-        // 2) Fill missing slots from Wave Launcher's local media (games only when allowWaveFallback is true)
+        // 2) Fill missing slots from app-scoped media cache (zero-permission storage)
+        try {
+            File root = appMediaRoot;
+            if (root != null) {
+                File appDir = new File(root, pkg);
+                if (appDir.exists() && appDir.isDirectory()) {
+                    File[] files = appDir.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (!f.isFile() || f.length() < 1024L) continue;
+                            String n = f.getName().toLowerCase(Locale.US);
+                            if (portrait == null && n.startsWith("grid_portrait.")) portrait = f.getAbsolutePath();
+                            else if (wide == null && n.startsWith("grid_wide.")) wide = f.getAbsolutePath();
+                            else if (logo == null && n.startsWith("logo.")) logo = f.getAbsolutePath();
+                            else if (hero == null && n.startsWith("hero.")) hero = f.getAbsolutePath();
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 3) Fill missing slots from Wave Launcher's local media (games only when allowWaveFallback is true)
         if (allowWaveFallback) try {
             File waveDir = new File(WAVE_MEDIA_ROOT, pkg);
             if (waveDir.exists() && waveDir.isDirectory()) {
@@ -231,6 +272,7 @@ public class ArtworkScraper {
             if (cb != null) UI.post(() -> cb.onComplete(0, 0));
             return;
         }
+        init(ctx);
         final String apiKey = getApiKey(ctx);
         EXEC.execute(() -> {
             running = true;
@@ -334,8 +376,7 @@ public class ArtworkScraper {
         if (!root.optBoolean("success", false)) return -1;
         JSONArray data = root.optJSONArray("data");
         if (data == null || data.length() == 0) return -1;
-        JSONObject first = data.optJSONObject(0);
-        return (first != null) ? first.optInt("id", -1) : -1;
+        return pickBestMatchId(data, query);
     }
 
     private static String fetchSgdbFirstAssetUrl(String endpoint, String apiKey) {
@@ -365,16 +406,7 @@ public class ArtworkScraper {
             JSONArray items = root.optJSONArray("items");
             if (items == null || items.length() == 0) return false;
 
-            int appId = -1;
-            for (int i = 0; i < Math.min(items.length(), 6); i++) {
-                JSONObject it = items.optJSONObject(i);
-                if (it == null) continue;
-                String name = it.optString("name", "");
-                if (hasWordOverlap(q, name)) {
-                    appId = it.optInt("id", -1);
-                    break;
-                }
-            }
+            int appId = pickBestMatchId(items, q);
             if (appId <= 0) return false;
 
             File dir = ensurePkgDir(pkg);
@@ -402,6 +434,78 @@ public class ArtworkScraper {
             Log.w(TAG, "Steam CDN scrape failed for " + title + ": " + t);
             return false;
         }
+    }
+
+    private static String normalizeForMatch(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    private static boolean hasToken(String norm, String tok) {
+        return (" " + norm + " ").contains(" " + tok + " ");
+    }
+
+    private static boolean isJunkExtra(String normName, String normQuery) {
+        String[] junk = { "soundtrack", "ost", "artbook", "demo", "playtest", "dlc", "bundle" };
+        for (String j : junk) {
+            if (hasToken(normName, j) && !hasToken(normQuery, j)) return true;
+        }
+        return false;
+    }
+
+    private static int pickBestMatchId(JSONArray items, String query) {
+        String normQ = normalizeForMatch(query);
+        if (normQ.isEmpty()) return -1;
+        Set<String> qWords = sigWords(query);
+        String[] sequels = { "2", "3", "4", "ii", "iii", "iv" };
+
+        int tier2Id = -1;
+        int tier3Id = -1;
+        int bestScore = Integer.MIN_VALUE;
+
+        int limit = Math.min(items.length(), 10);
+        for (int i = 0; i < limit; i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            int id = it.optInt("id", -1);
+            String name = it.optString("name", "");
+            if (id <= 0 || name.isEmpty()) continue;
+
+            String normN = normalizeForMatch(name);
+            // Tier 1: exact normalized title match
+            if (normN.equals(normQ)) {
+                return id;
+            }
+            if (isJunkExtra(normN, normQ)) continue;
+
+            // Tier 2: exact match after stripping common edition suffixes
+            if (tier2Id < 0 && normalizeForMatch(cleanTitle(name)).equals(normQ)) {
+                tier2Id = id;
+                continue;
+            }
+
+            // Tier 3: best word-overlap score (penalizing extra words and unrequested sequel tags)
+            if (!hasWordOverlap(query, name)) continue;
+            Set<String> nWords = sigWords(name);
+            int shared = 0;
+            int extra = 0;
+            for (String w : nWords) {
+                if (qWords.contains(w)) shared++;
+                else extra++;
+            }
+            int score = shared * 10 - extra * 3;
+            for (String sq : sequels) {
+                if (hasToken(normN, sq) && !hasToken(normQ, sq)) {
+                    score -= 15;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                tier3Id = id;
+            }
+        }
+        if (tier2Id > 0) return tier2Id;
+        return tier3Id;
     }
 
     private static boolean hasWordOverlap(String a, String b) {
@@ -435,12 +539,24 @@ public class ArtworkScraper {
 
     private static File ensurePkgDir(String pkg) {
         try {
-            File dir = new File(BUB_MEDIA_ROOT, pkg);
-            if (!dir.exists() && !dir.mkdirs()) return null;
-            return dir;
+            if (Environment.isExternalStorageManager()) {
+                File dir = new File(BUB_MEDIA_ROOT, pkg);
+                if (dir.exists() || dir.mkdirs()) return dir;
+            }
         } catch (Throwable t) {
-            return null;
+            Log.w(TAG, "Shared media dir unavailable for " + pkg + ": " + t.getMessage());
         }
+        try {
+            File root = appMediaRoot;
+            if (root != null) {
+                File dir = new File(root, pkg);
+                if (dir.exists() || dir.mkdirs()) return dir;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "App media dir unavailable for " + pkg + ": " + t.getMessage());
+        }
+        Log.w(TAG, "ensurePkgDir returned null for " + pkg + " (appMediaRoot=" + appMediaRoot + ")");
+        return null;
     }
 
     private static String extFromUrl(String url) {
