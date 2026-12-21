@@ -42,7 +42,11 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
 import android.util.LruCache;
 import android.util.TypedValue;
@@ -186,7 +190,8 @@ public class MainActivity extends Activity {
     private static boolean isEmulatorOrEngine(String pkg) {
         if (pkg == null) return false;
         String low = pkg.toLowerCase(Locale.US);
-        if (low.equals("dev.nxnative.android.peanuts") || low.equals("org.dolphinemu.dolphinemu")) {
+        if (low.equals("dev.nxnative.android.peanuts") || low.equals("dev.nxnative.android")
+            || low.equals("org.dolphinemu.dolphinemu")) {
             return true;
         }
         for (String kw : EMU_KEYWORDS) {
@@ -321,6 +326,8 @@ public class MainActivity extends Activity {
     private TextView detailPlaytimeTv;
     private TextView detailDescTv;
     private TextView detailFavBtn;
+    private TextView detailUpdateBtn;
+    private int peanutsGameCount = 0;
 
     private FrameLayout artOverlay;
     private boolean artOpen = false;
@@ -565,6 +572,8 @@ public class MainActivity extends Activity {
         ArtworkScraper.init(this);
         scanLibraryAsync();
         ui.postDelayed(this::maybeCheckUpdatesQuietly, 4000L);
+        ui.postDelayed(() -> ExternalUpdateChecker.checkAllInstalledAsync(
+            this, false, (chk, upd) -> refreshCurrentHeroMeta()), 2200L);
 
         if (isExternalDisplay()) {
             ui.postDelayed(() -> {
@@ -1563,7 +1572,7 @@ public class MainActivity extends Activity {
         heroSubView.setText("Scanning installed library...");
         heroSubView.setTextColor(COL_MUTED);
         heroSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 13);
-        heroSubView.setMaxLines(1);
+        heroSubView.setMaxLines(isPortrait ? 2 : 1);
         heroSubView.setEllipsize(TextUtils.TruncateAt.END);
         heroSubView.setPadding(dp(1), dp(isCompact ? 2 : 4), 0, 0);
         heroLeft.addView(heroSubView, new LinearLayout.LayoutParams(
@@ -2082,6 +2091,22 @@ public class MainActivity extends Activity {
                 }
                 if (cur != null) {
                     menuEntries.add(new MenuEntry("game_details", "Game Details", false, "INFO", "INFO"));
+                    String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, cur.pkg, cur.emulatorPkg);
+                    ExternalUpdateChecker.Status extSt = (extTracked != null)
+                        ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+                    if (extSt != null && extSt.checked && extSt.updateAvailable) {
+                        menuEntries.add(new MenuEntry("ext_update", "Update " + extSt.displayName, true,
+                            extSt.latestVersion, extSt.latestVersion));
+                    } else if (extTracked == null && cur.romPath == null) {
+                        ExternalUpdateChecker.StoreInfo si = ExternalUpdateChecker.getStoreInfo(this, cur.pkg);
+                        if (si != null && si.isPlayStore) {
+                            menuEntries.add(new MenuEntry("open_play_store", "Check Play Store", false, "STORE", "STORE"));
+                        }
+                    }
+                    if (cur.romPath == null) {
+                        boolean hasCustomRepo = !ExternalUpdateChecker.getCustomRepo(this, cur.pkg).isEmpty();
+                        menuEntries.add(new MenuEntry("set_ext_repo", "Update Source (GitHub)", hasCustomRepo, "CUSTOM", "AUTO"));
+                    }
                     menuEntries.add(new MenuEntry("art_picker", "Choose Artwork", false, "PICK", "PICK"));
                     GameMetadata.LaunchSettings ls = GameMetadata.getLaunchSettings(this, cur.pkg);
                     menuEntries.add(new MenuEntry("launch_cfg", "Launch Settings", ls.hasAnyOverride(), "CUSTOM", "GLOBAL"));
@@ -2102,7 +2127,9 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("bg_mode", "Wallpaper Mode", bgMode != 2, bgLabel, "STATIC"));
                 menuEntries.add(new MenuEntry("live_wp", "Live Wallpapers", wpIsVideo, "VIDEO", "XMB"));
                 menuEntries.add(new MenuEntry("import_wp", "Import Local .mp4", false, "PICK", "PICK"));
-                menuEntries.add(new MenuEntry("xmb_theme", "XMB Wave Theme", xmbTheme != 0, LiveBackdropView.THEME_NAMES[xmbTheme].toUpperCase(Locale.US), "NOIR"));
+                if (!wpIsVideo) {
+                    menuEntries.add(new MenuEntry("xmb_theme", "XMB Wave Theme", xmbTheme != 0, LiveBackdropView.THEME_NAMES[xmbTheme].toUpperCase(Locale.US), "NOIR"));
+                }
                 menuEntries.add(new MenuEntry("dyn_accent", "Dynamic Accent", dynAccent, "ON", "OFF"));
                 menuEntries.add(new MenuEntry("hero_logos", "Carousel Clear Logos", heroLogos, "ON", "OFF"));
                 boolean prevVid = DeXAutoService.isPreviewVideosEnabled(this);
@@ -2138,6 +2165,8 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("sort_mode", "Sort Order", sortMode != 0, SORT_LABELS[sortMode], SORT_LABELS[0]));
                 menuEntries.add(new MenuEntry("platform_filter", "Platform Filter", !filterBadge.equals("ALL"), filterBadge, "ALL"));
                 menuEntries.add(new MenuEntry("rom_folders", "ROM Folders", romFolderCount > 0, romFolderCount + " DIR", "AUTO"));
+                menuEntries.add(new MenuEntry("peanuts_setup", "Peanuts Native Games", peanutsGameCount > 0,
+                    peanutsGameCount + " GAMES", "SETUP"));
                 menuEntries.add(new MenuEntry("scrape_all", "Scrape Missing Artwork", ArtworkScraper.isRunning(), "BUSY", "AUTO"));
                 menuEntries.add(new MenuEntry("sgdb_key", "SteamGridDB Key", hasKey, "SET", "NONE"));
                 boolean hasSs = ScreenScraperClient.isConfigured(this);
@@ -2150,6 +2179,9 @@ public class MainActivity extends Activity {
                 if (menuTitleView != null) menuTitleView.setText("SYSTEM & UPDATES");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
                 menuEntries.add(new MenuEntry("check_update", "Check for Updates", hasUpdate, updateBadge, updateBadge));
+                int extUpdCnt = ExternalUpdateChecker.countAvailableUpdates(this);
+                menuEntries.add(new MenuEntry("check_ext_updates", "Check App Updates", extUpdCnt > 0,
+                    extUpdCnt > 0 ? (extUpdCnt + " NEW") : "SYNC", "SYNC"));
                 menuEntries.add(new MenuEntry("export_backup", "Export Backup", false, "SAVE", "SAVE"));
                 menuEntries.add(new MenuEntry("restore_backup", "Restore Backup", BackupManager.inspectBackup(this).exists, "LOAD", "NONE"));
                 menuEntries.add(new MenuEntry("restart_app", "Restart DreamDeck", false, "RELOAD", "RELOAD"));
@@ -2363,6 +2395,59 @@ public class MainActivity extends Activity {
                 if (cur != null) openGameDetails(cur);
                 break;
             }
+            case "ext_update": {
+                closeQuickMenu(false);
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) {
+                    String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, cur.pkg, cur.emulatorPkg);
+                    ExternalUpdateChecker.Status extSt = (extTracked != null)
+                        ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+                    if (extSt != null && extSt.releaseUrl != null && !extSt.releaseUrl.isEmpty()) {
+                        openUrlInBrowser(extSt.releaseUrl);
+                    }
+                }
+                break;
+            }
+            case "open_play_store": {
+                closeQuickMenu(false);
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) openPlayStorePage(cur.pkg);
+                break;
+            }
+            case "set_ext_repo": {
+                closeQuickMenu();
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) showCustomRepoDialog(cur);
+                break;
+            }
+            case "peanuts_setup":
+                closeQuickMenu();
+                showPeanutsSetupDialog();
+                break;
+            case "check_ext_updates":
+                closeQuickMenu(false);
+                Toast.makeText(this, "Checking installed recomps & emulators...", Toast.LENGTH_SHORT).show();
+                ExternalUpdateChecker.checkAllInstalledAsync(this, true, (checked, updates) -> {
+                    refreshCurrentHeroMeta();
+                    if (checked == 0) {
+                        Toast.makeText(this, "No tracked recomps or emulators installed", Toast.LENGTH_SHORT).show();
+                    } else if (updates == 0) {
+                        Toast.makeText(this,
+                            "All " + checked + " tracked app" + (checked == 1 ? " is" : "s are") + " up to date",
+                            Toast.LENGTH_SHORT).show();
+                    } else {
+                        List<ExternalUpdateChecker.Status> list = ExternalUpdateChecker.getUpdatesList(this);
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < list.size(); i++) {
+                            if (i > 0) sb.append(", ");
+                            sb.append(list.get(i).displayName).append(" (").append(list.get(i).latestVersion).append(")");
+                        }
+                        Toast.makeText(this,
+                            updates + " update" + (updates == 1 ? "" : "s") + " available: " + sb.toString(),
+                            Toast.LENGTH_LONG).show();
+                    }
+                });
+                break;
             case "art_picker": {
                 closeQuickMenu(false);
                 AppEntry cur = getSelectedEntry();
@@ -3340,6 +3425,13 @@ public class MainActivity extends Activity {
 
             // Direct multi-emulator ROM entries (no wrapper APKs needed)
             List<RomScanner.RomEntry> roms = RomScanner.scanAllRoms(this);
+            Set<String> existingWrapperNormTitles = new HashSet<>();
+            for (AppEntry g : games) {
+                if (g.pkg != null && g.pkg.startsWith("com.bubline.") && !g.pkg.equals("com.bubline.mkwdeluxex")) {
+                    String n = PeanutsManager.normalizeTitleForDedup(g.title);
+                    if (!n.isEmpty()) existingWrapperNormTitles.add(n);
+                }
+            }
             for (RomScanner.RomEntry rom : roms) {
                 if (seenGames.contains(rom.id)) continue;
                 String rTitle = rom.title;
@@ -3354,17 +3446,38 @@ public class MainActivity extends Activity {
                 seenGames.add(rom.id);
             }
 
+            // Direct Peanuts Native games (.nutshell Frontend folder, .nup files & manual Title IDs)
+            List<RomScanner.RomEntry> peanutsGames = PeanutsManager.scanPeanutsGames(this);
+            final int pCount = peanutsGames.size();
+            for (RomScanner.RomEntry pg : peanutsGames) {
+                if (seenGames.contains(pg.id)) continue;
+                // Deduplicate against any existing com.bubline.* wrapper APK while migrating
+                String normPg = PeanutsManager.normalizeTitleForDedup(pg.title);
+                if (!normPg.isEmpty() && existingWrapperNormTitles.contains(normPg)) continue;
+                String pTitle = pg.title;
+                String pTag = pg.tag;
+                String cTitle = DeXAutoService.getCustomTitle(this, pg.id);
+                String cTag = DeXAutoService.getCustomTag(this, pg.id);
+                if (!cTitle.isEmpty()) pTitle = cTitle;
+                if (!cTag.isEmpty()) pTag = cTag;
+                int pCol = tagColorFor(pTag, pg.accentColor);
+                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pg.id, false);
+                games.add(new AppEntry(pg.id, pTitle, pTag, pCol, 1400, true, pg.romPath, pg.emulatorPkg, media));
+                seenGames.add(pg.id);
+            }
+
             List<AppEntry> all = new ArrayList<>();
             for (Map.Entry<String, ResolveInfo> e : byPkg.entrySet()) {
                 String pkg = e.getKey();
                 if (seenGames.contains(pkg)) continue;
                 String label = safeLabel(pm, e.getValue(), pkg);
                 if (pkg.equals("dev.nxnative.android.peanuts")) label = "Peanuts Native";
+                else if (pkg.equals("dev.nxnative.android")) label = "Banana Native";
                 else if (pkg.equals("org.dolphinemu.dolphinemu")) label = "Dolphin Emulator";
                 // Skip WaveLauncher stretched icon dumps for non-game apps; custom art in BubLauncher still works
                 ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pkg, false);
                 boolean isEmu = isEmulatorOrEngine(pkg);
-                String tag = pkg.equals("dev.nxnative.android.peanuts") ? "RECOMP ENGINE"
+                String tag = (pkg.equals("dev.nxnative.android.peanuts") || pkg.equals("dev.nxnative.android")) ? "RECOMP ENGINE"
                     : (isEmu ? "EMULATOR" : "APP");
                 int tagCol = isEmu ? Color.parseColor("#60A5FA") : Color.parseColor("#64748B");
                 String cTitle = DeXAutoService.getCustomTitle(this, pkg);
@@ -3379,6 +3492,7 @@ public class MainActivity extends Activity {
             Collections.sort(all, (a, b) -> a.title.compareToIgnoreCase(b.title));
 
             ui.post(() -> {
+                peanutsGameCount = pCount;
                 rawGames.clear();
                 rawGames.addAll(games);
                 rawAllApps.clear();
@@ -4064,7 +4178,7 @@ public class MainActivity extends Activity {
         heroTagView.setText(cur.tag);
         heroTagView.setTextColor(cur.tagColor);
         heroTitleView.setText(cur.title);
-        heroSubView.setText(formatGameMeta(cur.pkg));
+        updateHeroSubStatus(cur);
         updateHeroLogo(cur);
         updateDynamicAccentFor(cur);
         if (smooth && !fast && dir != 0 && heroLeft != null) {
@@ -5525,6 +5639,23 @@ public class MainActivity extends Activity {
         glp.leftMargin = dp(8);
         actions.addView(cfgBtn, glp);
 
+        detailUpdateBtn = makeDetailActionBtn("UPDATE", Color.parseColor("#FFB45309"), v -> {
+            if (detailEntry == null) return;
+            String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, detailEntry.pkg, detailEntry.emulatorPkg);
+            ExternalUpdateChecker.Status extSt = (extTracked != null)
+                ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+            if (extSt != null && extSt.releaseUrl != null && !extSt.releaseUrl.isEmpty()) {
+                openUrlInBrowser(extSt.releaseUrl);
+            } else {
+                openPlayStorePage(detailEntry.pkg);
+            }
+        });
+        detailUpdateBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ulp.leftMargin = dp(8);
+        actions.addView(detailUpdateBtn, ulp);
+
         TextView closeX = new TextView(this);
         closeX.setText("X");
         closeX.setTextColor(COL_MUTED);
@@ -5612,7 +5743,32 @@ public class MainActivity extends Activity {
         if (lastMs > 0) {
             pt = "Last played " + formatRelativeTime(lastMs) + "  " + BULLET + "  " + pt;
         }
-        detailPlaytimeTv.setText(pt);
+        String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, entry.pkg, entry.emulatorPkg);
+        ExternalUpdateChecker.Status extSt = (extTracked != null)
+            ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+        if (extSt != null && extSt.checked && extSt.updateAvailable) {
+            SpannableStringBuilder sb = new SpannableStringBuilder(pt);
+            String prefix = extTracked.equals(entry.pkg)
+                ? ("v" + extSt.installedVersion)
+                : (extSt.displayName + " v" + extSt.installedVersion);
+            sb.append("  ").append(BULLET).append("  ").append(prefix).append(" \u00B7 ");
+            int start = sb.length();
+            sb.append("Update available (").append(extSt.latestVersion).append(")");
+            sb.setSpan(new ForegroundColorSpan(COL_AMBER), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            detailPlaytimeTv.setText(sb);
+        } else {
+            detailPlaytimeTv.setText(pt);
+        }
+        if (detailUpdateBtn != null) {
+            if (extSt != null && extSt.checked && extSt.updateAvailable) {
+                detailUpdateBtn.setText("UPDATE " + extSt.latestVersion);
+                detailUpdateBtn.setBackground(roundBg(Color.parseColor("#FFB45309"), 6, COL_STEAM_HAIRLINE, 1));
+                detailUpdateBtn.setVisibility(View.VISIBLE);
+            } else {
+                detailUpdateBtn.setVisibility(View.GONE);
+            }
+        }
 
         detailDescTv.setText(!meta.description.isEmpty()
             ? meta.description
@@ -6042,5 +6198,136 @@ public class MainActivity extends Activity {
             return false;
         });
         dlg.show();
+    }
+
+    // --- Hero Update Status & Peanuts Native Direct Management (v6.1) ---
+
+    private void refreshCurrentHeroMeta() {
+        AppEntry cur = getSelectedEntry();
+        if (cur != null) {
+            updateHeroSubStatus(cur);
+        }
+        if (menuOpen) {
+            updateMenuVisuals();
+        }
+    }
+
+    private void updateHeroSubStatus(AppEntry cur) {
+        if (heroSubView == null || cur == null) return;
+        String base = formatGameMeta(cur.pkg);
+        String trackedPkg = ExternalUpdateChecker.resolveTrackedPackage(this, cur.pkg, cur.emulatorPkg);
+        if (trackedPkg != null) {
+            ExternalUpdateChecker.Status st = ExternalUpdateChecker.getStatus(this, trackedPkg);
+            if (st != null && st.checked && st.updateAvailable) {
+                SpannableStringBuilder sb = new SpannableStringBuilder(base);
+                String verPrefix = trackedPkg.equals(cur.pkg)
+                    ? ("v" + st.installedVersion)
+                    : (st.displayName + " v" + st.installedVersion);
+                sb.append("  ").append(BULLET).append("  ").append(verPrefix).append(" \u00B7 ");
+                int s = sb.length();
+                sb.append("Update available (").append(st.latestVersion).append(")");
+                sb.setSpan(new ForegroundColorSpan(COL_AMBER), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                heroSubView.setText(sb);
+                return;
+            }
+        }
+        heroSubView.setText(base);
+    }
+
+    private void openPlayStorePage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        try {
+            Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
+            market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(market);
+        } catch (Throwable t) {
+            openUrlInBrowser("https://play.google.com/store/apps/details?id=" + pkg);
+        }
+    }
+
+    private void showCustomRepoDialog(final AppEntry entry) {
+        final EditText input = makeDialogInput("owner/repo (blank uses default)",
+            ExternalUpdateChecker.getCustomRepo(this, entry.pkg));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Update Source — " + entry.title)
+            .setMessage("Attach a GitHub repository (owner/repo) to track releases automatically. Leave blank to reset.")
+            .setView(wrapDialogInput(input))
+            .setPositiveButton("Save & Check", (d, w) -> {
+                ExternalUpdateChecker.setCustomRepo(this, entry.pkg, input.getText().toString());
+                ExternalUpdateChecker.checkAllInstalledAsync(this, true, (chk, upd) -> refreshCurrentHeroMeta());
+                Toast.makeText(this, "Update source saved", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showPeanutsSetupDialog() {
+        final List<PeanutsManager.ManualGame> manuals = PeanutsManager.getManualGames(this);
+        List<String> itemsList = new ArrayList<>();
+        itemsList.add("+ Add Peanuts Game (Title ID)");
+        itemsList.add("Open ROM Folders (Add .nutshell Folder)");
+        for (PeanutsManager.ManualGame mg : manuals) {
+            itemsList.add("Remove: " + mg.title + " [" + mg.titleId + "]");
+        }
+        final String[] items = itemsList.toArray(new String[0]);
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Peanuts Native Games")
+            .setMessage("Tip: In Peanuts Native, go to Settings -> Frontend -> Frontend folder and pick /sdcard/ROMs/Peanuts (or any ROM folder). Games sync automatically with no wrapper APKs needed.")
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    showAddPeanutsGameDialog();
+                } else if (which == 1) {
+                    showRomFoldersDialog();
+                } else {
+                    int idx = which - 2;
+                    if (idx >= 0 && idx < manuals.size()) {
+                        PeanutsManager.ManualGame mg = manuals.get(idx);
+                        PeanutsManager.removeManualGame(this, mg.titleId);
+                        Toast.makeText(this, "Removed " + mg.title, Toast.LENGTH_SHORT).show();
+                        scanLibraryAsync();
+                    }
+                }
+            })
+            .setNegativeButton("Done", null)
+            .show();
+    }
+
+    private void showAddPeanutsGameDialog() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(18), dp(12), dp(18), dp(4));
+
+        final EditText titleEt = makeDialogInput("Game Title (e.g. Tears of the Kingdom)", "");
+        final EditText tidEt = makeDialogInput("16-hex Title ID (e.g. 0100F2C0115B6000)", "");
+        tidEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        col.addView(titleEt, lp);
+        col.addView(tidEt, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Add Peanuts Native Game")
+            .setMessage("Creates a direct launchable tile using Peanuts Native's official Launch intent.")
+            .setView(col)
+            .setPositiveButton("Add", (d, w) -> {
+                String t = titleEt.getText().toString().trim();
+                String tid = tidEt.getText().toString().trim();
+                if (t.isEmpty() || !PeanutsManager.isValidTitleId(tid)) {
+                    Toast.makeText(this, "Enter a title and valid 16-hex Title ID", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                PeanutsManager.addManualGame(this, t, tid);
+                Toast.makeText(this, "Added " + t + "!", Toast.LENGTH_SHORT).show();
+                autoScrapeQueued = false;
+                scanLibraryAsync();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 }

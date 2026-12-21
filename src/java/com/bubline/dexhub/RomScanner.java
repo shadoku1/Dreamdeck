@@ -175,6 +175,7 @@ public class RomScanner {
     public static int guessScreenScraperSystemId(String tag, String romPath) {
         if (tag != null) {
             String up = tag.trim().toUpperCase(Locale.US);
+            if (up.contains("PEANUTS")) return 225;
             if (up.contains("GC") || up.contains("GAMECUBE")) return 13;
             if (up.contains("WII") || up.equals("DOLPHIN")) {
                 if (romPath != null && romPath.toLowerCase(Locale.US).endsWith(".gcm")) return 13;
@@ -465,6 +466,10 @@ public class RomScanner {
         int baseFlags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
             | (isContent ? Intent.FLAG_GRANT_READ_URI_PERMISSION : 0);
 
+        // Peanuts Native (.nutshell Title ID or .nup direct launch)
+        if (pkg.contains("peanuts") || (romPath != null && romPath.startsWith(PeanutsManager.TID_PREFIX))) {
+            return PeanutsManager.buildPeanutsLaunchIntent(romPath);
+        }
         // Dolphin (Wii / GC)
         if (pkg.contains("dolphinemu")) {
             Intent intent = new Intent(Intent.ACTION_MAIN);

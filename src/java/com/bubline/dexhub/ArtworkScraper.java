@@ -49,7 +49,8 @@ public class ArtworkScraper {
         if (pkg == null) return true;
         String low = pkg.toLowerCase(Locale.US);
         if (low.startsWith("rom_")) return false;
-        if (low.equals("dev.nxnative.android.peanuts") || low.equals("org.dolphinemu.dolphinemu")) {
+        if (low.equals("dev.nxnative.android.peanuts") || low.equals("dev.nxnative.android")
+            || low.equals("org.dolphinemu.dolphinemu")) {
             return true;
         }
         for (String kw : SKIP_EMU_KEYWORDS) {
