@@ -21,6 +21,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -106,13 +107,41 @@ public class ArtworkScraper {
         }
     }
 
+    public static class ArtCandidate {
+        public final String url;
+        public final String thumbUrl;
+        public final String label;
+        public final String source;
+
+        public ArtCandidate(String url, String thumbUrl, String label, String source) {
+            this.url = url;
+            this.thumbUrl = (thumbUrl != null && !thumbUrl.isEmpty()) ? thumbUrl : url;
+            this.label = label;
+            this.source = source;
+        }
+    }
+
+    public interface CandidatesCallback {
+        void onResults(List<ArtCandidate> results);
+    }
+
+    public interface SingleDownloadCallback {
+        void onDone(boolean ok, MediaPaths refreshed);
+    }
+
     public static class ScrapeTarget {
         public final String pkg;
         public final String title;
+        public final int ssSystemId;
 
         public ScrapeTarget(String pkg, String title) {
+            this(pkg, title, 0);
+        }
+
+        public ScrapeTarget(String pkg, String title, int ssSystemId) {
             this.pkg = pkg;
             this.title = title;
+            this.ssSystemId = ssSystemId;
         }
     }
 
@@ -266,6 +295,225 @@ public class ArtworkScraper {
         return new MediaPaths(portrait, wide, logo, hero);
     }
 
+    public static File resolveMetaFile(String pkg) {
+        return resolveAuxFile(pkg, "meta.json", 2L);
+    }
+
+    public static String resolveScreenshot(String pkg) {
+        for (String ext : new String[] { ".jpg", ".png", ".webp" }) {
+            File f = resolveAuxFile(pkg, "screenshot" + ext, 1024L);
+            if (f != null) return f.getAbsolutePath();
+        }
+        return null;
+    }
+
+    public static String resolveVideo(String pkg) {
+        File f = resolveAuxFile(pkg, "video.mp4", 10_000L);
+        return (f != null) ? f.getAbsolutePath() : null;
+    }
+
+    private static File resolveAuxFile(String pkg, String fileName, long minBytes) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        try {
+            File f = new File(new File(BUB_MEDIA_ROOT, pkg), fileName);
+            if (f.exists() && f.isFile() && f.length() >= minBytes) return f;
+        } catch (Throwable ignored) {}
+        try {
+            File root = appMediaRoot;
+            if (root != null) {
+                File f = new File(new File(root, pkg), fileName);
+                if (f.exists() && f.isFile() && f.length() >= minBytes) return f;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static File ensurePkgDirPublic(String pkg) {
+        return ensurePkgDir(pkg);
+    }
+
+    public static boolean downloadImagePublic(String urlStr, File dir, String baseName) {
+        return downloadImage(urlStr, dir, baseName);
+    }
+
+    public static boolean downloadVideoPublic(String urlStr, File dir, String baseName) {
+        HttpURLConnection conn = null;
+        FileOutputStream fos = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10_000);
+            conn.setReadTimeout(20_000);
+            conn.setRequestProperty("User-Agent", "DreamDeck/6.0");
+            if (conn.getResponseCode() != 200) return false;
+            File target = new File(dir, baseName + ".mp4");
+            File tmp = new File(dir, baseName + ".mp4.tmp");
+            InputStream is = conn.getInputStream();
+            fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[16384];
+            long total = 0L;
+            int r;
+            while ((r = is.read(buf)) != -1) {
+                fos.write(buf, 0, r);
+                total += r;
+                if (total > 15L * 1024L * 1024L) { // 15 MB cap per trailer
+                    throw new RuntimeException("Trailer too large");
+                }
+            }
+            fos.close();
+            fos = null;
+            is.close();
+            if (total < 10_000L) {
+                tmp.delete();
+                return false;
+            }
+            if (target.exists()) target.delete();
+            return tmp.renameTo(target);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static boolean importLocalImage(Context ctx, String pkg, String slot, InputStream in) {
+        if (in == null || pkg == null || slot == null) return false;
+        init(ctx);
+        File dir = ensurePkgDir(pkg);
+        if (dir == null) return false;
+        FileOutputStream fos = null;
+        try {
+            String ext = "logo".equals(slot) ? ".png" : ".jpg";
+            File tmp = new File(dir, slot + ".tmp");
+            File target = new File(dir, slot + ext);
+            fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[16384];
+            long total = 0L;
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                fos.write(buf, 0, r);
+                total += r;
+                if (total > 15L * 1024L * 1024L) throw new RuntimeException("Image too large");
+            }
+            fos.close();
+            fos = null;
+            in.close();
+            if (total < 1024L) {
+                tmp.delete();
+                return false;
+            }
+            for (String oldExt : new String[] { ".png", ".jpg", ".webp" }) {
+                File old = new File(dir, slot + oldExt);
+                if (old.exists() && !old.equals(target)) old.delete();
+            }
+            if (target.exists()) target.delete();
+            return tmp.renameTo(target);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    public static void fetchCandidatesAsync(final Context ctx, final String pkg, final String title,
+                                            final int ssSystemId, final String slot,
+                                            final CandidatesCallback cb) {
+        init(ctx);
+        final String apiKey = getApiKey(ctx);
+        EXEC.execute(() -> {
+            List<ArtCandidate> results = new ArrayList<ArtCandidate>();
+            try {
+                // 1) SteamGridDB v2 candidates (up to 12)
+                if (!apiKey.isEmpty()) {
+                    int gameId = searchSgdbGameId(title, apiKey);
+                    if (gameId <= 0) {
+                        String cleaned = cleanTitle(title);
+                        if (!cleaned.equalsIgnoreCase(title)) {
+                            gameId = searchSgdbGameId(cleaned, apiKey);
+                        }
+                    }
+                    if (gameId > 0) {
+                        String ep;
+                        if ("grid_portrait".equals(slot)) {
+                            ep = "https://www.steamgriddb.com/api/v2/grids/game/" + gameId + "?dimensions=600x900&types=static&nsfw=false";
+                        } else if ("grid_wide".equals(slot)) {
+                            ep = "https://www.steamgriddb.com/api/v2/grids/game/" + gameId + "?dimensions=920x430,460x215&types=static&nsfw=false";
+                        } else if ("logo".equals(slot)) {
+                            ep = "https://www.steamgriddb.com/api/v2/logos/game/" + gameId + "?types=static&nsfw=false";
+                        } else {
+                            ep = "https://www.steamgriddb.com/api/v2/heroes/game/" + gameId + "?types=static&nsfw=false";
+                        }
+                        String body = httpGetText(ep, apiKey);
+                        if (body != null) {
+                            JSONObject root = new JSONObject(body);
+                            JSONArray data = root.optJSONArray("data");
+                            if (data != null) {
+                                int lim = Math.min(data.length(), 12);
+                                for (int i = 0; i < lim; i++) {
+                                    JSONObject it = data.optJSONObject(i);
+                                    if (it == null) continue;
+                                    String url = it.optString("url", "");
+                                    String thumb = it.optString("thumb", url);
+                                    String style = it.optString("style", "");
+                                    if (!url.isEmpty()) {
+                                        results.add(new ArtCandidate(url, thumb,
+                                            "SGDB · " + (style.isEmpty() ? ("#" + (i + 1)) : style), "SGDB"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // 2) ScreenScraper candidates (when configured)
+                if (ScreenScraperClient.isConfigured(ctx)) {
+                    results.addAll(ScreenScraperClient.fetchCandidates(ctx, title, ssSystemId, slot));
+                }
+                // 3) Zero-key Steam CDN fallback candidate
+                String q = cleanTitle(title);
+                String enc = URLEncoder.encode(q, "UTF-8");
+                String body = httpGetText("https://store.steampowered.com/api/storesearch/?term=" + enc + "&l=english&cc=US", null);
+                if (body != null) {
+                    JSONObject root = new JSONObject(body);
+                    JSONArray items = root.optJSONArray("items");
+                    if (items != null && items.length() > 0) {
+                        int appId = pickBestMatchId(items, q);
+                        if (appId > 0) {
+                            String base = "https://cdn.cloudflare.steamstatic.com/steam/apps/" + appId + "/";
+                            String fn = "grid_portrait".equals(slot) ? "library_600x900.jpg"
+                                : ("grid_wide".equals(slot) ? "header.jpg"
+                                : ("logo".equals(slot) ? "logo.png" : "library_hero.jpg"));
+                            results.add(new ArtCandidate(base + fn, base + fn, "Steam Official", "Steam"));
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "fetchCandidatesAsync failed: " + t.getMessage());
+            }
+            if (cb != null) {
+                UI.post(() -> cb.onResults(results));
+            }
+        });
+    }
+
+    public static void downloadCandidateAsync(final Context ctx, final String pkg, final String slot,
+                                              final String url, final SingleDownloadCallback cb) {
+        init(ctx);
+        EXEC.execute(() -> {
+            File dir = ensurePkgDir(pkg);
+            boolean ok = (dir != null) && downloadImage(url, dir, slot);
+            final MediaPaths refreshed = resolveMedia(pkg);
+            if (cb != null) {
+                UI.post(() -> cb.onDone(ok, refreshed));
+            }
+        });
+    }
+
     public static void scrapeTargetsAsync(final Context ctx, final List<ScrapeTarget> targets,
                                           final boolean forceOverwrite, final ScrapeCallback cb) {
         if (targets == null || targets.isEmpty()) {
@@ -283,18 +531,27 @@ public class ArtworkScraper {
                     if (t == null || t.pkg == null || t.title == null) continue;
                     if (shouldSkipScrape(t.pkg)) continue;
                     MediaPaths existing = resolveMedia(t.pkg);
-                    if (!forceOverwrite && !existing.needsScrape()) continue;
+                    boolean needsMeta = !GameMetadata.load(t.pkg).hasRichInfo();
+                    if (!forceOverwrite && !existing.needsScrape() && !needsMeta) continue;
                     checked++;
 
                     boolean gotAny = false;
+                    // Engine 0: ScreenScraper.fr (when user configured credentials — rich retro metadata, art & snap trailers)
+                    if (ScreenScraperClient.isConfigured(ctx) && (t.ssSystemId > 0 || t.pkg.startsWith("rom_"))) {
+                        gotAny = ScreenScraperClient.scrapeGame(ctx, t.pkg, t.title, t.ssSystemId, forceOverwrite, existing);
+                    }
                     // Engine 1: SteamGridDB v2 (when API key is configured)
                     if (!apiKey.isEmpty()) {
-                        gotAny = scrapeViaSteamGridDb(t.pkg, t.title, apiKey, forceOverwrite, existing);
+                        MediaPaths afterSs = resolveMedia(t.pkg);
+                        if (forceOverwrite || afterSs.needsScrape()) {
+                            boolean gotSgdb = scrapeViaSteamGridDb(t.pkg, t.title, apiKey, forceOverwrite, afterSs);
+                            gotAny = gotAny || gotSgdb;
+                        }
                     }
-                    // Engine 2: Zero-key Steam Store Search + Valve CDN fallback
-                    if (!gotAny || forceOverwrite) {
+                    // Engine 2: Zero-key Steam Store Search + Valve CDN + appdetails metadata & preview trailer
+                    if (!gotAny || forceOverwrite || needsMeta) {
                         MediaPaths afterSgdb = resolveMedia(t.pkg);
-                        if (forceOverwrite || afterSgdb.needsScrape()) {
+                        if (forceOverwrite || afterSgdb.needsScrape() || needsMeta) {
                             boolean gotSteam = scrapeViaSteamStore(t.pkg, t.title, forceOverwrite, afterSgdb);
                             gotAny = gotAny || gotSteam;
                         }
@@ -429,6 +686,75 @@ public class ArtworkScraper {
             if (forceOverwrite || existing.logo == null) {
                 if (downloadImage(base + "logo.png", dir, "logo")) any = true;
             }
+            // Fetch rich metadata, screenshot & 480p hover trailer from Steam appdetails (zero-key!)
+            try {
+                boolean needMeta = forceOverwrite || !GameMetadata.load(pkg).hasRichInfo();
+                boolean needShot = forceOverwrite || resolveScreenshot(pkg) == null;
+                boolean needVid = forceOverwrite || resolveVideo(pkg) == null;
+                if (needMeta || needShot || needVid) {
+                    String detailsBody = httpGetText(
+                        "https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english&cc=US", null);
+                    if (detailsBody != null) {
+                        JSONObject dRoot = new JSONObject(detailsBody);
+                        JSONObject appObj = dRoot.optJSONObject(String.valueOf(appId));
+                        if (appObj != null && appObj.optBoolean("success", false)) {
+                            JSONObject data = appObj.optJSONObject("data");
+                            if (data != null) {
+                                if (needMeta) {
+                                    GameMetadata m = new GameMetadata();
+                                    m.title = data.optString("name", title);
+                                    m.description = stripHtml(data.optString("short_description", ""));
+                                    JSONObject rel = data.optJSONObject("release_date");
+                                    if (rel != null) {
+                                        String dStr = rel.optString("date", "");
+                                        java.util.regex.Matcher ym = java.util.regex.Pattern.compile("(\\d{4})").matcher(dStr);
+                                        if (ym.find()) m.releaseYear = ym.group(1);
+                                    }
+                                    JSONArray gens = data.optJSONArray("genres");
+                                    if (gens != null && gens.length() > 0) {
+                                        JSONObject g0 = gens.optJSONObject(0);
+                                        if (g0 != null) m.genre = g0.optString("description", "");
+                                    }
+                                    JSONArray devs = data.optJSONArray("developers");
+                                    if (devs != null && devs.length() > 0) {
+                                        m.developer = devs.optString(0, "");
+                                    }
+                                    JSONObject mc = data.optJSONObject("metacritic");
+                                    if (mc != null) {
+                                        m.rating = mc.optInt("score", -1);
+                                    }
+                                    m.source = "steam";
+                                    if (m.hasRichInfo()) {
+                                        GameMetadata.save(pkg, m);
+                                        any = true;
+                                    }
+                                }
+                                if (needShot) {
+                                    JSONArray shots = data.optJSONArray("screenshots");
+                                    if (shots != null && shots.length() > 0) {
+                                        JSONObject s0 = shots.optJSONObject(0);
+                                        if (s0 != null) {
+                                            String su = s0.optString("path_thumbnail", s0.optString("path_full", ""));
+                                            if (!su.isEmpty() && downloadImage(su, dir, "screenshot")) any = true;
+                                        }
+                                    }
+                                }
+                                if (needVid) {
+                                    JSONArray movies = data.optJSONArray("movies");
+                                    if (movies != null && movies.length() > 0) {
+                                        JSONObject mv0 = movies.optJSONObject(0);
+                                        if (mv0 != null) {
+                                            JSONObject mp4 = mv0.optJSONObject("mp4");
+                                            String vu = (mp4 != null) ? mp4.optString("480", mp4.optString("max", "")) : "";
+                                            if (!vu.isEmpty() && downloadVideoPublic(vu, dir, "video")) any = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
             return any;
         } catch (Throwable t) {
             Log.w(TAG, "Steam CDN scrape failed for " + title + ": " + t);
@@ -527,6 +853,18 @@ public class ArtworkScraper {
             }
         }
         return set;
+    }
+
+    private static String stripHtml(String s) {
+        if (s == null) return "";
+        return s.replaceAll("<[^>]+>", " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replaceAll("\\s+", " ")
+            .trim();
     }
 
     private static String cleanTitle(String title) {

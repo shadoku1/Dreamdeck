@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
@@ -20,6 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+/**
+ * Multi-emulator ROM scanner & direct launcher supporting Dolphin (Wii/GC), PPSSPP (PSP),
+ * DuckStation (PS1), NetherSX2/AetherSX2 (PS2), Azahar/Citra (3DS), melonDS/DraStic (NDS),
+ * Yuzu/Eden/Sudachi/Citron (Switch), and RetroArch (NES/SNES/GBA/GBC/GB/N64/Genesis/SMS/PCE).
+ */
 public class RomScanner {
 
     private static final String TAG = "DreamDeckRomScan";
@@ -27,17 +33,122 @@ public class RomScanner {
     public static final String DOLPHIN_MAIN_ACTIVITY = "org.dolphinemu.dolphinemu.ui.main.MainActivity";
 
     private static final int MAX_DEPTH = 2;
-    private static final int MAX_ROMS = 200;
+    private static final int MAX_ROMS = 350;
 
-    private static final Set<String> DOLPHIN_EXTS = new HashSet<String>(Arrays.asList(
-        ".rvz", ".iso", ".wbfs", ".gcm", ".ciso", ".gcz", ".wia", ".dol", ".elf"
-    ));
+    public static class EmuProfile {
+        public final String tag;
+        public final String idPrefix;
+        public final String[] packages;
+        public final String[] folderHints;
+        public final Set<String> exts;
+        public final int ssSystemId;
+        public final int accentColor;
+
+        EmuProfile(String tag, String idPrefix, String[] packages, String[] folderHints,
+                   String[] exts, int ssSystemId, int accentColor) {
+            this.tag = tag;
+            this.idPrefix = idPrefix;
+            this.packages = packages;
+            this.folderHints = folderHints;
+            this.exts = new HashSet<String>(Arrays.asList(exts));
+            this.ssSystemId = ssSystemId;
+            this.accentColor = accentColor;
+        }
+    }
+
+    public static final EmuProfile[] PROFILES = {
+        new EmuProfile("DOLPHIN", "rom_dolphin_",
+            new String[] { DOLPHIN_PKG },
+            new String[] { "wii", "gc", "gamecube", "dolphin" },
+            new String[] { ".rvz", ".wbfs", ".gcm", ".ciso", ".gcz", ".wia", ".dol", ".elf", ".iso" },
+            16, 0xFF38BDF8),
+        new EmuProfile("PSP", "rom_psp_",
+            new String[] { "org.ppsspp.ppssppgold", "org.ppsspp.ppsspp" },
+            new String[] { "psp", "ppsspp" },
+            new String[] { ".cso", ".pbp", ".iso", ".chd" },
+            61, 0xFF60A5FA),
+        new EmuProfile("PS2", "rom_ps2_",
+            new String[] { "xyz.aethersx2.android" },
+            new String[] { "ps2", "aethersx2", "nethersx2" },
+            new String[] { ".chd", ".iso", ".cso", ".gz", ".bin" },
+            58, 0xFF818CF8),
+        new EmuProfile("PS1", "rom_ps1_",
+            new String[] { "com.github.stenzek.duckstation" },
+            new String[] { "ps1", "psx", "duckstation" },
+            new String[] { ".chd", ".cue", ".m3u", ".pbp", ".iso", ".bin" },
+            57, 0xFF94A3B8),
+        new EmuProfile("3DS", "rom_3ds_",
+            new String[] { "org.azahar_emu.azahar", "io.github.lime3ds.android", "org.citra.citra_emu" },
+            new String[] { "3ds", "citra", "azahar", "lime3ds" },
+            new String[] { ".3ds", ".cci", ".cxi", ".zcci" },
+            17, 0xFFFB7185),
+        new EmuProfile("NDS", "rom_nds_",
+            new String[] { "me.magnum.melonds", "com.dsemu.drastic" },
+            new String[] { "nds", "ds", "melonds", "drastic" },
+            new String[] { ".nds" },
+            15, 0xFFA78BFA),
+        new EmuProfile("SWITCH", "rom_switch_",
+            new String[] { "dev.eden.eden_emulator", "org.sudachi.sudachi_emu", "org.citron.citron_emu", "org.yuzu.yuzu_emu" },
+            new String[] { "switch", "ns", "yuzu", "eden", "sudachi", "citron" },
+            new String[] { ".nsp", ".xci", ".nca", ".nro" },
+            225, 0xFFEF4444),
+        new EmuProfile("GBA", "rom_gba_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "gba", "gameboyadvance" },
+            new String[] { ".gba" },
+            12, 0xFF8B5CF6),
+        new EmuProfile("GBC", "rom_gbc_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "gbc", "gb", "gameboy" },
+            new String[] { ".gbc", ".gb" },
+            10, 0xFF10B981),
+        new EmuProfile("SNES", "rom_snes_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "snes", "sfc", "supernintendo" },
+            new String[] { ".sfc", ".smc" },
+            4, 0xFFC084FC),
+        new EmuProfile("NES", "rom_nes_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "nes", "famicom" },
+            new String[] { ".nes" },
+            3, 0xFFF43F5E),
+        new EmuProfile("N64", "rom_n64_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "n64", "nintendo64" },
+            new String[] { ".n64", ".z64", ".v64" },
+            14, 0xFFF59E0B),
+        new EmuProfile("GENESIS", "rom_gen_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "genesis", "megadrive", "md" },
+            new String[] { ".md", ".gen", ".smd" },
+            1, 0xFF3B82F6),
+        new EmuProfile("PCE", "rom_pce_",
+            new String[] { "com.retroarch.aarch64", "com.retroarch" },
+            new String[] { "pce", "tg16", "turbografx" },
+            new String[] { ".pce" },
+            31, 0xFFFB923C)
+    };
 
     private static final String[] DEFAULT_DIRS = {
         "/sdcard/ROMs/Wii",
         "/sdcard/ROMs/GC",
         "/sdcard/ROMs/GameCube",
-        "/sdcard/ROMs/Dolphin"
+        "/sdcard/ROMs/Dolphin",
+        "/sdcard/ROMs/PSP",
+        "/sdcard/ROMs/PS2",
+        "/sdcard/ROMs/PS1",
+        "/sdcard/ROMs/PSX",
+        "/sdcard/ROMs/3DS",
+        "/sdcard/ROMs/NDS",
+        "/sdcard/ROMs/Switch",
+        "/sdcard/ROMs/GBA",
+        "/sdcard/ROMs/GBC",
+        "/sdcard/ROMs/GB",
+        "/sdcard/ROMs/SNES",
+        "/sdcard/ROMs/NES",
+        "/sdcard/ROMs/N64",
+        "/sdcard/ROMs/Genesis",
+        "/sdcard/ROMs/MegaDrive"
     };
 
     public static class RomEntry {
@@ -46,17 +157,51 @@ public class RomScanner {
         public final String romPath;
         public final String emulatorPkg;
         public final String tag;
+        public final int ssSystemId;
+        public final int accentColor;
 
-        public RomEntry(String id, String title, String romPath, String emulatorPkg, String tag) {
+        public RomEntry(String id, String title, String romPath, String emulatorPkg,
+                        String tag, int ssSystemId, int accentColor) {
             this.id = id;
             this.title = title;
             this.romPath = romPath;
             this.emulatorPkg = emulatorPkg;
             this.tag = tag;
+            this.ssSystemId = ssSystemId;
+            this.accentColor = accentColor;
         }
     }
 
+    public static int guessScreenScraperSystemId(String tag, String romPath) {
+        if (tag != null) {
+            String up = tag.trim().toUpperCase(Locale.US);
+            if (up.contains("GC") || up.contains("GAMECUBE")) return 13;
+            if (up.contains("WII") || up.equals("DOLPHIN")) {
+                if (romPath != null && romPath.toLowerCase(Locale.US).endsWith(".gcm")) return 13;
+                return 16;
+            }
+            for (EmuProfile p : PROFILES) {
+                if (p.tag.equals(up)) return p.ssSystemId;
+            }
+        }
+        if (romPath != null) {
+            String low = romPath.toLowerCase(Locale.US);
+            for (EmuProfile p : PROFILES) {
+                for (String ext : p.exts) {
+                    if (!ext.equals(".iso") && !ext.equals(".chd") && !ext.equals(".bin") && !ext.equals(".pbp") && low.endsWith(ext)) {
+                        return p.ssSystemId;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
     public static List<RomEntry> scanDolphinRoms(Context ctx) {
+        return scanAllRoms(ctx);
+    }
+
+    public static List<RomEntry> scanAllRoms(Context ctx) {
         List<RomEntry> out = new ArrayList<RomEntry>();
         Set<String> seenPaths = new HashSet<String>();
         Set<String> dirsToScan = new LinkedHashSet<String>();
@@ -80,12 +225,12 @@ public class RomScanner {
                     if (primary != null) {
                         File pDir = new File(primary);
                         if (pDir.exists() && pDir.isDirectory() && pDir.listFiles() != null) {
-                            scanDir(pDir, 0, seenPaths, out);
+                            scanDir(ctx, pDir, 0, seenPaths, out);
                             continue;
                         }
                     }
                     String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-                    scanDocumentTree(ctx, treeUri, rootDocId, 0, seenPaths, out);
+                    scanDocumentTree(ctx, treeUri, rootDocId, formatFolderLabel(path), 0, seenPaths, out);
                 } catch (Throwable t) {
                     Log.w(TAG, "Error scanning tree URI " + path + ": " + t.getMessage());
                 }
@@ -94,7 +239,7 @@ public class RomScanner {
             File dir = new File(path);
             if (!dir.exists() || !dir.isDirectory()) continue;
             try {
-                scanDir(dir, 0, seenPaths, out);
+                scanDir(ctx, dir, 0, seenPaths, out);
             } catch (Throwable t) {
                 Log.w(TAG, "Error scanning " + path + ": " + t.getMessage());
             }
@@ -109,7 +254,56 @@ public class RomScanner {
         return out;
     }
 
-    private static void scanDir(File dir, int depth, Set<String> seenPaths, List<RomEntry> out) {
+    private static EmuProfile matchProfile(String folderHint, String ext) {
+        if (ext == null || ext.isEmpty()) return null;
+        String lowFolder = (folderHint != null) ? folderHint.toLowerCase(Locale.US) : "";
+
+        // 1) Strongest match: folder path explicitly names a system AND extension matches
+        for (EmuProfile p : PROFILES) {
+            if (!p.exts.contains(ext)) continue;
+            for (String hint : p.folderHints) {
+                if (containsWord(lowFolder, hint)) {
+                    return p;
+                }
+            }
+        }
+
+        // 2) Unique extension match (unambiguous across systems)
+        EmuProfile singleMatch = null;
+        int count = 0;
+        for (EmuProfile p : PROFILES) {
+            if (p.exts.contains(ext)) {
+                singleMatch = p;
+                count++;
+            }
+        }
+        if (count == 1) return singleMatch;
+
+        // 3) Ambiguous extension (.iso/.chd/.bin/.pbp) without folder hint: default to Dolphin for .iso, PPSSPP for .pbp, DuckStation for .chd
+        if (".iso".equals(ext)) return PROFILES[0];
+        if (".pbp".equals(ext)) return PROFILES[1];
+        if (".chd".equals(ext)) return PROFILES[3];
+        return null;
+    }
+
+    private static boolean containsWord(String text, String word) {
+        if (text.isEmpty() || word.isEmpty()) return false;
+        String padded = "/" + text.replace('\\', '/').replace('_', '/').replace('-', '/').replace(' ', '/') + "/";
+        return padded.contains("/" + word + "/");
+    }
+
+    private static String pickInstalledPackage(Context ctx, String[] candidates) {
+        if (candidates == null || candidates.length == 0) return null;
+        PackageManager pm = ctx.getPackageManager();
+        for (String pkg : candidates) {
+            try {
+                if (pm.getLaunchIntentForPackage(pkg) != null) return pkg;
+            } catch (Throwable ignored) {}
+        }
+        return candidates[0];
+    }
+
+    private static void scanDir(Context ctx, File dir, int depth, Set<String> seenPaths, List<RomEntry> out) {
         if (depth > MAX_DEPTH || out.size() >= MAX_ROMS) return;
         File[] files = dir.listFiles();
         if (files == null) return;
@@ -121,7 +315,7 @@ public class RomScanner {
             if (name.startsWith(".")) continue;
             if (f.isDirectory()) {
                 if (depth < MAX_DEPTH) {
-                    scanDir(f, depth + 1, seenPaths, out);
+                    scanDir(ctx, f, depth + 1, seenPaths, out);
                 }
                 continue;
             }
@@ -130,7 +324,9 @@ public class RomScanner {
             int dot = low.lastIndexOf('.');
             if (dot <= 0) continue;
             String ext = low.substring(dot);
-            if (!DOLPHIN_EXTS.contains(ext)) continue;
+
+            EmuProfile prof = matchProfile(dir.getAbsolutePath(), ext);
+            if (prof == null) continue;
 
             String canon;
             try {
@@ -143,8 +339,15 @@ public class RomScanner {
             String title = cleanRomTitle(name);
             String slug = sanitizeSlug(title);
             if (slug.isEmpty()) slug = Integer.toHexString(canon.hashCode());
-            String id = "rom_dolphin_" + slug;
-            out.add(new RomEntry(id, title, canon, DOLPHIN_PKG, "DOLPHIN"));
+            String id = prof.idPrefix + slug;
+            int ssId = prof.ssSystemId;
+            if ("DOLPHIN".equals(prof.tag) && (containsWord(dir.getAbsolutePath().toLowerCase(Locale.US), "gc")
+                || containsWord(dir.getAbsolutePath().toLowerCase(Locale.US), "gamecube")
+                || ".gcm".equals(ext))) {
+                ssId = 13;
+            }
+            String emuPkg = pickInstalledPackage(ctx, prof.packages);
+            out.add(new RomEntry(id, title, canon, emuPkg, prof.tag, ssId, prof.accentColor));
         }
     }
 
@@ -153,7 +356,6 @@ public class RomScanner {
         String s = fileName;
         int dot = s.lastIndexOf('.');
         if (dot > 0) s = s.substring(0, dot);
-        // Strip bracketed and parenthesized region/revision tags like (USA), [!], (Rev 1)
         s = s.replaceAll("\\([^)]*\\)", " ");
         s = s.replaceAll("\\[[^\\]]*\\]", " ");
         s = s.replace('_', ' ');
@@ -198,7 +400,7 @@ public class RomScanner {
         return null;
     }
 
-    private static void scanDocumentTree(Context ctx, Uri treeUri, String parentDocId,
+    private static void scanDocumentTree(Context ctx, Uri treeUri, String parentDocId, String folderHint,
                                          int depth, Set<String> seenPaths, List<RomEntry> out) {
         if (depth > MAX_DEPTH || out.size() >= MAX_ROMS || parentDocId == null) return;
         ContentResolver cr = ctx.getContentResolver();
@@ -219,7 +421,7 @@ public class RomScanner {
                 if (docId == null || name == null || name.startsWith(".")) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     if (depth < MAX_DEPTH) {
-                        scanDocumentTree(ctx, treeUri, docId, depth + 1, seenPaths, out);
+                        scanDocumentTree(ctx, treeUri, docId, folderHint + "/" + name, depth + 1, seenPaths, out);
                     }
                     continue;
                 }
@@ -227,7 +429,8 @@ public class RomScanner {
                 int dot = low.lastIndexOf('.');
                 if (dot <= 0) continue;
                 String ext = low.substring(dot);
-                if (!DOLPHIN_EXTS.contains(ext)) continue;
+                EmuProfile prof = matchProfile(folderHint, ext);
+                if (prof == null) continue;
 
                 Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
                 String uriStr = docUri.toString();
@@ -236,8 +439,9 @@ public class RomScanner {
                 String title = cleanRomTitle(name);
                 String slug = sanitizeSlug(title);
                 if (slug.isEmpty()) slug = Integer.toHexString(uriStr.hashCode());
-                String id = "rom_dolphin_" + slug;
-                out.add(new RomEntry(id, title, uriStr, DOLPHIN_PKG, "DOLPHIN"));
+                String id = prof.idPrefix + slug;
+                String emuPkg = pickInstalledPackage(ctx, prof.packages);
+                out.add(new RomEntry(id, title, uriStr, emuPkg, prof.tag, prof.ssSystemId, prof.accentColor));
             }
         } catch (Throwable t) {
             Log.w(TAG, "SAF query failed for " + parentDocId + ": " + t.getMessage());
@@ -249,14 +453,107 @@ public class RomScanner {
     }
 
     public static Intent buildDolphinLaunchIntent(String romPath) {
-        Intent intent = new Intent(Intent.ACTION_MAIN);
-        intent.setComponent(new ComponentName(DOLPHIN_PKG, DOLPHIN_MAIN_ACTIVITY));
-        intent.putExtra("AutoStartFile", romPath);
-        int flags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP;
-        if (romPath != null && romPath.startsWith("content://")) {
-            flags |= Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        return buildLaunchIntent(DOLPHIN_PKG, romPath, "DOLPHIN");
+    }
+
+    public static Intent buildLaunchIntent(String emulatorPkg, String romPath, String tag) {
+        String pkg = (emulatorPkg != null && !emulatorPkg.isEmpty()) ? emulatorPkg : DOLPHIN_PKG;
+        Uri uri = (romPath != null && romPath.startsWith("content://"))
+            ? Uri.parse(romPath)
+            : Uri.fromFile(new File(romPath != null ? romPath : ""));
+        boolean isContent = romPath != null && romPath.startsWith("content://");
+        int baseFlags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            | (isContent ? Intent.FLAG_GRANT_READ_URI_PERMISSION : 0);
+
+        // Dolphin (Wii / GC)
+        if (pkg.contains("dolphinemu")) {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.setComponent(new ComponentName(DOLPHIN_PKG, DOLPHIN_MAIN_ACTIVITY));
+            intent.putExtra("AutoStartFile", romPath);
+            intent.addFlags(baseFlags);
+            return intent;
         }
-        intent.addFlags(flags);
+        // PPSSPP (PSP)
+        if (pkg.contains("ppsspp")) {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setComponent(new ComponentName(pkg, "org.ppsspp.ppsspp.PpssppActivity"));
+            intent.setData(uri);
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // DuckStation (PS1)
+        if (pkg.contains("duckstation")) {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.setComponent(new ComponentName(pkg, "com.github.stenzek.duckstation.EmulationActivity"));
+            intent.putExtra("bootPath", romPath);
+            intent.setData(uri);
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // NetherSX2 / AetherSX2 (PS2)
+        if (pkg.contains("aethersx2")) {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.setComponent(new ComponentName(pkg, "xyz.aethersx2.android.EmulationActivity"));
+            intent.putExtra("bootPath", romPath);
+            intent.setData(uri);
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // Azahar / Lime3DS / Citra (3DS)
+        if (pkg.contains("azahar") || pkg.contains("lime3ds") || pkg.contains("citra")) {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setPackage(pkg);
+            intent.setData(uri);
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // melonDS / DraStic (NDS)
+        if (pkg.contains("melonds") || pkg.contains("drastic")) {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setPackage(pkg);
+            intent.setDataAndType(uri, "*/*");
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // Yuzu / Eden / Sudachi / Citron (Switch)
+        if (pkg.contains("yuzu") || pkg.contains("eden") || pkg.contains("sudachi") || pkg.contains("citron")) {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setPackage(pkg);
+            intent.setData(uri);
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+        // RetroArch (retro systems)
+        if (pkg.contains("retroarch")) {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.setComponent(new ComponentName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture"));
+            intent.putExtra("ROM", romPath);
+            String core = retroArchCoreForTag(tag);
+            if (!core.isEmpty()) {
+                intent.putExtra("LIBRETRO", "/data/data/" + pkg + "/cores/" + core);
+            }
+            intent.addFlags(baseFlags);
+            return intent;
+        }
+
+        // Generic fallback
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setPackage(pkg);
+        intent.setDataAndType(uri, "*/*");
+        intent.addFlags(baseFlags);
         return intent;
+    }
+
+    private static String retroArchCoreForTag(String tag) {
+        if (tag == null) return "";
+        String u = tag.toUpperCase(Locale.US);
+        if ("GBA".equals(u)) return "mgba_libretro_android.so";
+        if ("GBC".equals(u) || "GB".equals(u)) return "gambatte_libretro_android.so";
+        if ("SNES".equals(u)) return "snes9x_libretro_android.so";
+        if ("NES".equals(u)) return "nestopia_libretro_android.so";
+        if ("N64".equals(u)) return "mupen64plus_next_gles3_libretro_android.so";
+        if ("GENESIS".equals(u)) return "genesis_plus_gx_libretro_android.so";
+        if ("PCE".equals(u)) return "mednafen_pce_fast_libretro_android.so";
+        return "";
     }
 }
