@@ -1,8 +1,8 @@
 # DreamDeck
 
-A lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher** inspired by Steam Big Picture / SteamOS, built in pure Java + Android SDK with zero heavy dependencies.
+> **Completely built by Gemini Neon** — a lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher** inspired by Steam Big Picture / SteamOS, built in pure Java + Android SDK with zero heavy dependencies.
 
-![DreamDeck playing a cached 1080p looping video wallpaper](docs/screenshot_video.png)
+![DreamDeck v5.0 home screen with hero clear logo, dynamic accent, and filter/sort controls](docs/screenshot_home.png)
 
 ## Features
 
@@ -22,9 +22,11 @@ A lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher
 
 ## Screenshots
 
-| Live Video Wallpaper (`Ps3 Wave`) | Built-In OpenGL ES 2.0 XMB Wave Noir | Live Wallpaper Picker |
-| :---: | :---: | :---: |
-| ![Live video wallpaper](docs/screenshot_video.png) | ![Built-in XMB Wave Noir shader](docs/screenshot_xmb.png) | ![Live wallpaper picker](docs/screenshot_picker.png) |
+| GAMES Home (Hero Clear Logo & Dynamic Accent) | APPS Console Glass Tiles |
+| :---: | :---: |
+| ![DreamDeck v5.0 GAMES home](docs/screenshot_home.png) | ![DreamDeck v5.0 APPS Console Glass tiles](docs/screenshot_apps.png) |
+| **Quick Access — Display & Wallpaper** | **Live Wallpaper Picker (`FEATURED` + Local `.mp4`)** |
+| ![DreamDeck v5.0 Display & Wallpaper menu](docs/screenshot_menu.png) | ![DreamDeck v5.0 Live Wallpaper picker](docs/screenshot_picker.png) |
 
 ## Controls
 
