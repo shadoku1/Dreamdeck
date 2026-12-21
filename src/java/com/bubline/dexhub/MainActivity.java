@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
         new CuratedDef("com.bubline.totk", "Tears of the Kingdom", "PEANUTS NATIVE", Color.parseColor("#34D399")),
         new CuratedDef("com.bubline.smo", "Super Mario Odyssey", "PEANUTS NATIVE", Color.parseColor("#F87171")),
         new CuratedDef("com.bubline.metroidprime", "Metroid Prime Remastered", "PEANUTS NATIVE", Color.parseColor("#F59E0B")),
-        new CuratedDef("com.bubline.mkwdeluxex", "Mario Kart Deluxe", "PEANUTS NATIVE", Color.parseColor("#38BDF8")),
+        new CuratedDef("com.bubline.mkwdeluxex", "Mario Kart Deluxe", "DOLPHIN", Color.parseColor("#38BDF8")),
         new CuratedDef("com.bubline.burnout", "Burnout Paradise", "PEANUTS NATIVE", Color.parseColor("#FB923C")),
         new CuratedDef("com.bubline.mcd2", "Minecraft Dungeons II", "PEANUTS NATIVE", Color.parseColor("#A78BFA")),
         new CuratedDef("com.mhgu.recomp", "Monster Hunter GU", "RECOMP", Color.parseColor("#FBBF24")),
@@ -248,6 +248,7 @@ public class MainActivity extends Activity {
     private TextView r1Badge;
     private TextView tabGamesView;
     private TextView tabFavView;
+    private View tabFavSpacer;
     private TextView tabAppsView;
     private TextView padPill;
     private TextView audioPill;
@@ -1085,6 +1086,10 @@ public class MainActivity extends Activity {
     private void buildUi() {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(COL_BG_DARK);
+        rootLayout.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        rootLayout.setFocusable(false);
+        rootLayout.setFocusableInTouchMode(false);
+        rootLayout.setDefaultFocusHighlightEnabled(false);
 
         // Layer 0: SteamOS slate gradient backdrop
         View baseGrad = new View(this);
@@ -1201,7 +1206,8 @@ public class MainActivity extends Activity {
         tabGamesView = makeTabPill("GAMES", TAB_GAMES);
         topBar.addView(tabGamesView);
 
-        topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+        tabFavSpacer = new View(this);
+        topBar.addView(tabFavSpacer, new LinearLayout.LayoutParams(dp(4), 1));
         tabFavView = makeTabPill(isNarrow ? "FAV" : "FAVORITES", TAB_FAVORITES);
         topBar.addView(tabFavView);
 
@@ -1525,6 +1531,10 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean hasFavorites() {
+        return !favoriteEntries.isEmpty();
+    }
+
     private TextView makeTabPill(String label, final int tabId) {
         TextView tv = new TextView(this);
         tv.setText(label);
@@ -1533,6 +1543,7 @@ public class MainActivity extends Activity {
         tv.setLetterSpacing(isNarrow ? 0.05f : 0.10f);
         tv.setPadding(dp(isCompact ? 9 : 16), dp(isCompact ? 6 : 10), dp(isCompact ? 9 : 16), dp(isCompact ? 6 : 10));
         tv.setOnClickListener(v -> {
+            if (tabId == TAB_FAVORITES && !hasFavorites()) return;
             if (activeTab != tabId) {
                 activeTab = tabId;
                 selectedIndex = 0;
@@ -1541,6 +1552,9 @@ public class MainActivity extends Activity {
                 rebuildCarousel();
             }
         });
+        tv.setFocusable(false);
+        tv.setFocusableInTouchMode(false);
+        tv.setDefaultFocusHighlightEnabled(false);
         return tv;
     }
 
@@ -1557,6 +1571,14 @@ public class MainActivity extends Activity {
 
     private void updateTabVisuals() {
         if (tabGamesView == null || tabFavView == null || tabAppsView == null) return;
+        boolean showFav = hasFavorites();
+        if (!showFav && activeTab == TAB_FAVORITES) {
+            activeTab = TAB_GAMES;
+        }
+        int favVis = showFav ? View.VISIBLE : View.GONE;
+        tabFavView.setVisibility(favVis);
+        if (tabFavSpacer != null) tabFavSpacer.setVisibility(favVis);
+
         tabGamesView.setTextColor(activeTab == TAB_GAMES ? COL_TEXT : COL_MUTED);
         tabGamesView.setBackground(activeTab == TAB_GAMES ? makeActiveTabBg() : null);
 
@@ -2249,8 +2271,9 @@ public class MainActivity extends Activity {
         boolean added = DeXAutoService.toggleFavorite(this, cur.pkg);
         playSfx(sfxTabId, 0.50f, added ? 1.08f : 0.92f);
         Toast.makeText(this, (added ? "Pinned to Favorites: " : "Unpinned: ") + cur.title, Toast.LENGTH_SHORT).show();
+        boolean wasFavTab = (activeTab == TAB_FAVORITES);
         rebuildFilteredLists();
-        if (activeTab == TAB_FAVORITES) {
+        if (wasFavTab || activeTab == TAB_FAVORITES) {
             rebuildCarousel();
         }
     }
@@ -2512,6 +2535,11 @@ public class MainActivity extends Activity {
             if (la != lb) return Long.compare(lb, la);
             return a.title.compareToIgnoreCase(b.title);
         });
+        if (activeTab == TAB_FAVORITES && !hasFavorites()) {
+            activeTab = TAB_GAMES;
+            selectedIndex = 0;
+        }
+        updateTabVisuals();
     }
 
     private void sortGamesByRecency(List<AppEntry> list) {
@@ -3691,7 +3719,11 @@ public class MainActivity extends Activity {
         if (now - lastTabMs < 180) return;
         lastTabMs = now;
         stopHoldScroll();
-        activeTab = (activeTab + delta + 3) % 3;
+        if (hasFavorites()) {
+            activeTab = (activeTab + delta + 3) % 3;
+        } else {
+            activeTab = (activeTab == TAB_GAMES) ? TAB_ALL_APPS : TAB_GAMES;
+        }
         selectedIndex = 0;
         playSfx(sfxTabId, 0.52f, 1.0f);
         updateTabVisuals();

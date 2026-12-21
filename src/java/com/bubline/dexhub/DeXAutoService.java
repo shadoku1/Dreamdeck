@@ -36,6 +36,7 @@ public class DeXAutoService extends AccessibilityService {
     private static final String KEY_BACKDROP_MODE = "backdrop_mode"; // 0=LIVE, 1=BLEND, 2=STATIC
     private static final String SELF_PKG = "com.bubline.dexhub";
     private static final String PEANUTS_PKG = "dev.nxnative.android.peanuts";
+    private static final String DOLPHIN_PKG = "org.dolphinemu.dolphinemu";
     private static final int MAX_RETRIES = 3;
 
     private static volatile DeXAutoService instance;
@@ -301,6 +302,7 @@ public class DeXAutoService extends AccessibilityService {
             watchedGamePkgs.add(pkg);
             if (pkg.startsWith("com.bubline.")) {
                 watchedGamePkgs.add(PEANUTS_PKG);
+                watchedGamePkgs.add(DOLPHIN_PKG);
             }
         }
         watchedDisplayId = displayId;
