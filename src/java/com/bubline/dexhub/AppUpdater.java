@@ -46,6 +46,10 @@ public class AppUpdater {
     }
 
     public static ReleaseInfo fetchLatestRelease() throws Exception {
+        return fetchLatestRelease(false);
+    }
+
+    public static ReleaseInfo fetchLatestRelease(boolean preferDexAsset) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(LATEST_API);
@@ -79,19 +83,37 @@ public class AppUpdater {
             String apkUrl = null;
             String apkName = null;
             long apkSize = -1L;
+            String fallbackUrl = null;
+            String fallbackName = null;
+            long fallbackSize = -1L;
             JSONArray assets = obj.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject a = assets.optJSONObject(i);
                     if (a == null) continue;
                     String nm = a.optString("name", "");
-                    if (nm.toLowerCase(java.util.Locale.US).endsWith(".apk")) {
-                        apkUrl = a.optString("browser_download_url", "");
+                    String low = nm.toLowerCase(java.util.Locale.US);
+                    if (!low.endsWith(".apk")) continue;
+                    String u = a.optString("browser_download_url", "");
+                    long sz = a.optLong("size", -1L);
+                    if (fallbackUrl == null) {
+                        fallbackUrl = u;
+                        fallbackName = nm;
+                        fallbackSize = sz;
+                    }
+                    boolean isDexAsset = low.contains("-dex.apk");
+                    if (preferDexAsset == isDexAsset) {
+                        apkUrl = u;
                         apkName = nm;
-                        apkSize = a.optLong("size", -1L);
+                        apkSize = sz;
                         break;
                     }
                 }
+            }
+            if (apkUrl == null || apkUrl.isEmpty()) {
+                apkUrl = fallbackUrl;
+                apkName = fallbackName;
+                apkSize = fallbackSize;
             }
             if (apkUrl == null || apkUrl.isEmpty()) {
                 throw new IllegalStateException("No APK asset found in release " + tag);

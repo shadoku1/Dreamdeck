@@ -4,6 +4,15 @@
 
 ![DreamDeck v5.0 home screen with hero clear logo, dynamic accent, and filter/sort controls](docs/screenshot_home.png)
 
+## Editions (Standard vs. DeX)
+
+DreamDeck ships **two signed APKs** per release (same package ID `com.bubline.dexhub` so settings stay intact when upgrading):
+
+| Edition | Asset | Permissions | Best For |
+| :--- | :--- | :--- | :--- |
+| **Standard (No-DeX)** | `DreamDeck-vX.Y.apk` | `INTERNET`, `QUERY_ALL_PACKAGES` | Android phones, tablets & handhelds — minimal permissions to minimize sideload/Play Protect warnings. Uses browser update downloads, zero-permission artwork scraping, and SAF folder browsing. |
+| **DeX Edition** | `DreamDeck-vX.Y-dex.apk` | Adds `MANAGE_EXTERNAL_STORAGE`, `WRITE_SECURE_SETTINGS`, `REQUEST_INSTALL_PACKAGES`, and `DeXAutoService` Accessibility | Samsung DeX power users — adds DeX auto-launch, Accessibility auto-fullscreen, HDMI/Phone audio toggle, legacy `/sdcard/BubLauncher/` art access, and in-app `PackageInstaller` self-updates. |
+
 ## Features
 
 - **Dual-mode Home + DeX launcher:** Runs seamlessly as your primary Android Phone Home screen (`MainActivity`) and as an isolated Samsung DeX external-monitor experience (`DeXActivity`) with responsive layouts for DeX (`1920×1080`), phone landscape (USB-C telescopic controllers), and phone portrait.
@@ -16,7 +25,9 @@
 - **Built-in OpenGL ES 2.0 PS3 XMB Wave Noir shader + Color Themes:** Four sweeping 3D silk-cloth ribbons with finite-difference normals, Fresnel fold glow, and floating bokeh sparkles, with **6 selectable shader themes** (*PS3 Noir*, *Steam Blue*, *Crimson*, *Emerald*, *Cyber Violet*, and *Auto-Match Selected Game*) and smooth RGB transitions.
 - **Hero Clear Logos & Dynamic Ambient Accent:** Displays transparent SteamGridDB clear logos on the hero banner when available and samples focused game/app art to subtly tint the glow orb, top hairline, active tab underline, and progress dots.
 - **Adaptive controller support & audio:** Automatically detects USB-C **Abxylute S9** (even when in DualSense USB mode), Xbox/handheld gamepads, and Bluetooth DualSense/DualShock with a manual **Controller Glyphs** override (`Auto` / `S9 / Xbox` / `PlayStation`) in **Audio & Controls**. Includes smooth accelerating hold-to-scroll, carousel wrapping, and synthesized high-passed UI sound cues (`≥190 Hz`) safe for bus-powered portable monitors.
-- **In-app GitHub self-updater:** Check for and install new releases directly from `shadoku1/Dreamdeck` via **MENU → System & Updates → Check for Updates** using Android's native `PackageInstaller`.
+- **Direct Dolphin ROM Launching (Native Folder Browser):** Uses Android's native system folder browser (`ACTION_OPEN_DOCUMENT_TREE` / SAF) to add Dolphin ROM folders (plus auto-scanning `/sdcard/ROMs/{Wii,GC,GameCube,Dolphin}`), launches via `AutoStartFile`, and scrapes box art automatically.
+- **Console Boot Animation & Chime:** Features a 60 FPS animated `D▸` orbital intro (`BootSplashView`) synced with a synthesized, ARZOPA-safe high-passed crystalline boot chime (`≥220 Hz`), with **Boot Animation** (`ON`/`OFF`) and **Replay Boot Intro** controls in **Display & Wallpaper** (tap or press `A`/`B`/`Start` to skip).
+- **In-app GitHub updates (variant-aware):** Automatically selects the matching Standard or DeX APK from `shadoku1/Dreamdeck` releases (**DeX Edition** installs in-place via `PackageInstaller`; **Standard** opens the release APK in your browser).
 - **Automatic game artwork scraping:** Supports SteamGridDB v2 (when an API key is supplied via Quick Access or `/sdcard/BubLauncher/steamgriddb.key`) with zero-key Steam Store / CDN fallback.
 - **Optional DeX Auto-Fullscreen Accessibility Service:** Auto-launches DreamDeck when an external HDMI/USB-C display connects and snaps the launcher and launched games into borderless DeX fullscreen.
 
@@ -54,7 +65,10 @@ DreamDeck builds directly with `aapt2`, `javac` (JDK 17, `--release 8`), `d8`, `
 ```powershell
 git clone https://github.com/shadoku1/Dreamdeck.git
 cd Dreamdeck
-.\build.ps1
+# Standard (No-DeX, minimal permissions):
+.\build.ps1 -Variant standard -OutputName DreamDeck-standard.apk
+# DeX Edition (full power-user):
+.\build.ps1 -Variant dex
 ```
 - To use custom SDK paths or your own release keystore, copy `build.local.ps1.example` to `build.local.ps1` (gitignored) and fill in your paths.
 - If no keystore is configured, `build.ps1` automatically creates an untracked `build\debug.jks` debug keystore so you can build immediately.

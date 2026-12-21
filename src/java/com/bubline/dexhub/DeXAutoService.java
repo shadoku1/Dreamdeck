@@ -292,6 +292,7 @@ public class DeXAutoService extends AccessibilityService {
     private static final String KEY_XMB_THEME = "xmb_theme"; // 0..5
     private static final String KEY_DYNAMIC_ACCENT = "dynamic_accent";
     private static final String KEY_HERO_LOGOS = "hero_logos";
+    private static final String KEY_BOOT_ANIM = "boot_anim";
     private static final String KEY_SAVED_BRIGHTNESS = "saved_brightness"; // -1=AUTO, 10..100
     private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
     private static final String KEY_CACHED_UPDATE_TAG = "cached_update_tag";
@@ -363,6 +364,14 @@ public class DeXAutoService extends AccessibilityService {
 
     public static void setHeroLogosEnabled(Context ctx, boolean enabled) {
         prefs(ctx).edit().putBoolean(KEY_HERO_LOGOS, enabled).apply();
+    }
+
+    public static boolean isBootAnimEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_BOOT_ANIM, true);
+    }
+
+    public static void setBootAnimEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_BOOT_ANIM, enabled).apply();
     }
 
     public static int getSavedBrightness(Context ctx) {

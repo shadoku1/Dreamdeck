@@ -6,6 +6,7 @@ param(
     [string]$KeystorePath = $env:DREAMDECK_KEYSTORE,
     [string]$KeyAlias = $env:DREAMDECK_KEY_ALIAS,
     [string]$KeystorePass = $env:DREAMDECK_KEYSTORE_PASS,
+    [ValidateSet('dex', 'standard')][string]$Variant = 'dex',
     [string]$OutputName = 'DreamDeck.apk'
 )
 
@@ -81,9 +82,30 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed ($LASTEXITCODE)" }
 $flats = @(Get-ChildItem $resCompiled -Filter '*.flat' | ForEach-Object { $_.FullName })
 Write-Output "   Compiled $($flats.Count) flat resource(s)"
 
-Write-Output '2) aapt2 link...'
+Write-Output "2) aapt2 link ($Variant variant)..."
+$manifestPath = Join-Path $src 'AndroidManifest.xml'
+if ($Variant -eq 'standard') {
+    $manifestXml = Get-Content -Raw -Encoding UTF8 $manifestPath
+    $stripPerms = @(
+        'android.permission.MANAGE_EXTERNAL_STORAGE',
+        'android.permission.READ_EXTERNAL_STORAGE',
+        'android.permission.WRITE_SECURE_SETTINGS',
+        'android.permission.REQUEST_INSTALL_PACKAGES'
+    )
+    foreach ($perm in $stripPerms) {
+        $pattern = '\s*<uses-permission\s+[^>]*android:name="' + [regex]::Escape($perm) + '"[^>]*/>'
+        $manifestXml = [regex]::Replace($manifestXml, $pattern, '')
+    }
+    # Strip DeX-only & installer components for minimal-permission Standard build
+    $manifestXml = [regex]::Replace($manifestXml, '\s*<activity\s+android:name="\.DeXActivity"[\s\S]*?/>', '')
+    $manifestXml = [regex]::Replace($manifestXml, '\s*<service\s+android:name="\.DeXAutoService"[\s\S]*?</service>', '')
+    $manifestXml = [regex]::Replace($manifestXml, '\s*<receiver\s+android:name="\.UpdateInstallReceiver"[\s\S]*?/>', '')
+    $stdManifest = Join-Path $build 'AndroidManifest.standard.xml'
+    [System.IO.File]::WriteAllText($stdManifest, $manifestXml, [System.Text.UTF8Encoding]::new($false))
+    $manifestPath = $stdManifest
+}
 $unsignedApk = Join-Path $build 'unsigned.apk'
-& (Join-Path $BuildToolsDir 'aapt2.exe') link -o $unsignedApk -I $AndroidJar --manifest (Join-Path $src 'AndroidManifest.xml') --java $gen --auto-add-overlay $flats
+& (Join-Path $BuildToolsDir 'aapt2.exe') link -o $unsignedApk -I $AndroidJar --manifest $manifestPath --java $gen --auto-add-overlay $flats
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed ($LASTEXITCODE)" }
 
 Write-Output '3) javac...'
