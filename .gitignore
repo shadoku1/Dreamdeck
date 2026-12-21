@@ -4,6 +4,8 @@ build/
 *.keystore
 *.p12
 build.local.ps1
+HANDOFF.local.md
+*.local.md
 *.tmp
 .DS_Store
 Thumbs.db

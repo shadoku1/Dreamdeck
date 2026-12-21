@@ -1608,11 +1608,15 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildQuickMenu() {
         FrameLayout backdrop = new FrameLayout(this);
-        backdrop.setBackgroundColor(Color.parseColor("#9906090E"));
+        backdrop.setBackgroundColor(Color.parseColor("#4406090E"));
+        backdrop.setFocusable(false);
+        backdrop.setFocusableInTouchMode(false);
         backdrop.setOnClickListener(v -> closeQuickMenu());
 
         menuCard = new LinearLayout(this);
         menuCard.setOrientation(LinearLayout.VERTICAL);
+        menuCard.setFocusable(false);
+        menuCard.setFocusableInTouchMode(false);
         menuCard.setPadding(dp(isCompact ? 16 : 22), dp(isCompact ? 14 : 24), dp(isCompact ? 16 : 22), dp(isCompact ? 12 : 18));
         menuCard.setBackground(makeDrawerBg());
         menuCard.setOnClickListener(v -> {});
@@ -1731,7 +1735,9 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("sub_library", "Library & Artwork", false, gameEntries.size() + " GAMES", gameEntries.size() + " GAMES"));
                 menuEntries.add(new MenuEntry("sub_system", "System & Updates", true, verLabel, verLabel));
                 menuEntries.add(new MenuEntry("android_settings", "Android Settings", false, "OPEN", "OPEN"));
-                menuEntries.add(new MenuEntry("exit_desktop", "Exit to Desktop", false, "EXIT", "EXIT"));
+                if (isExternalDisplay()) {
+                    menuEntries.add(new MenuEntry("exit_desktop", "Exit to Desktop", false, "EXIT", "EXIT"));
+                }
                 break;
 
             case MENU_APP:
@@ -1751,7 +1757,7 @@ public class MainActivity extends Activity {
                 if (menuTitleView != null) menuTitleView.setText("DISPLAY & WALLPAPER");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
                 menuEntries.add(new MenuEntry("live_wp", "Live Wallpapers", wpIsVideo, "VIDEO", "XMB"));
-                menuEntries.add(new MenuEntry("bg_mode", "Backdrop Mode", bgMode != 2, bgLabel, "STATIC"));
+                menuEntries.add(new MenuEntry("bg_mode", "Wallpaper Mode", bgMode != 2, bgLabel, "STATIC"));
                 menuEntries.add(new MenuEntry("disp_mode", "Display Mode", isFullscreenRequested, "FULL", "WIN"));
                 menuEntries.add(new MenuEntry("auto_hdmi", "Auto-Launch on HDMI", autoHdmi, "ON", "OFF"));
                 menuEntries.add(new MenuEntry("auto_fs", "Auto-Fullscreen Games", autoFs, "ON", "OFF"));
@@ -1787,6 +1793,10 @@ public class MainActivity extends Activity {
 
     private void renderMenuScreen() {
         if (menuListCol == null) return;
+        if (menuOverlay != null) {
+            menuOverlay.setBackgroundColor(Color.parseColor(
+                menuScreen == MENU_DISPLAY ? "#1806090E" : "#4406090E"));
+        }
         buildMenuEntries();
         if (menuIndex >= menuEntries.size()) menuIndex = 0;
         if (menuIndex < 0) menuIndex = 0;
@@ -2011,7 +2021,7 @@ public class MainActivity extends Activity {
                 DeXAutoService.setBackdropMode(this, next);
                 applyBackdropMode();
                 String nm = (next == 0) ? "Live Wallpaper" : (next == 1 ? "Blended Waves + Art" : "Static Key Art");
-                Toast.makeText(this, "Backdrop: " + nm, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Wallpaper Mode: " + nm, Toast.LENGTH_SHORT).show();
                 updateMenuVisuals();
                 break;
             }
@@ -2021,7 +2031,6 @@ public class MainActivity extends Activity {
                 }
                 requestDeXFullscreen(!isFullscreenRequested);
                 updateMenuVisuals();
-                closeQuickMenu();
                 break;
             case "auto_hdmi": {
                 boolean next = !DeXAutoService.isAutoLaunchHdmi(this);
@@ -3696,7 +3705,14 @@ public class MainActivity extends Activity {
 
         if (!wpOpen && !menuOpen && (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)) {
             int dir = (kc == KeyEvent.KEYCODE_DPAD_RIGHT) ? 1 : -1;
-            if (action == KeyEvent.ACTION_DOWN) {
+            if (wpOpen) {
+            if (action == KeyEvent.ACTION_UP) return true;
+        }
+        if (menuOpen) {
+            if (action == KeyEvent.ACTION_UP) return true;
+        }
+
+        if (action == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
                     startHoldScroll(dir);
                 }
@@ -3705,6 +3721,13 @@ public class MainActivity extends Activity {
                 stopHoldScroll();
                 return true;
             }
+        }
+
+        if (wpOpen) {
+            if (action == KeyEvent.ACTION_UP) return true;
+        }
+        if (menuOpen) {
+            if (action == KeyEvent.ACTION_UP) return true;
         }
 
         if (action == KeyEvent.ACTION_DOWN) {
