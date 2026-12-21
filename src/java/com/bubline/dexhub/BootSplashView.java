@@ -18,7 +18,7 @@ import android.view.animation.LinearInterpolator;
 
 public class BootSplashView extends View {
 
-    private static final int TOTAL_MS = 2250;
+    private static final int TOTAL_MS = 6500;
     private static final int PARTICLE_COUNT = 36;
 
     private final float density;
@@ -148,8 +148,8 @@ public class BootSplashView extends View {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
                 progress = ((Float) animation.getAnimatedValue()).floatValue();
-                if (progress >= 0.82f) {
-                    float out = easeInOutCubic(range(progress, 0.82f, 1.0f));
+                if (progress >= 0.85f) {
+                    float out = easeInOutCubic(range(progress, 0.85f, 1.0f));
                     setAlpha(1f - out);
                     float s = 1f + out * 0.055f;
                     setScaleX(s);
@@ -221,7 +221,7 @@ public class BootSplashView extends View {
 
         // 2. Expanding Steam-Blue + Ice-Cyan radial aurora bloom
         float bloomIn = easeOutCubic(range(p, 0.0f, 0.45f));
-        float bloomPulse = 0.90f + 0.10f * (float) Math.sin(p * Math.PI * 3.0);
+        float bloomPulse = 0.90f + 0.10f * (float) Math.sin(p * Math.PI * 5.0);
         float bloomR = minDim * (0.34f + bloomIn * 0.36f) * bloomPulse;
         paint.setShader(new RadialGradient(
             cx, cy, Math.max(1f, bloomR),
@@ -244,7 +244,7 @@ public class BootSplashView extends View {
                 float ang = pAngle[i] + p * (pBright[i] ? 0.35f : -0.22f);
                 float px = cx + (float) Math.cos(ang) * dist;
                 float py = cy + (float) Math.sin(ang) * dist * 0.78f;
-                float twinkle = 0.45f + 0.55f * (float) Math.sin(p * 14f + pPhase[i]);
+                float twinkle = 0.45f + 0.55f * (float) Math.sin(p * 26f + pPhase[i]);
                 int a = Math.round(255f * pFade * twinkle * (pBright[i] ? 0.78f : 0.42f));
                 if (a <= 2) continue;
                 paint.setColor(pBright[i]
@@ -263,14 +263,14 @@ public class BootSplashView extends View {
             strokePaint.setStrokeWidth(dp(2.4f));
             strokePaint.setColor(Color.argb(Math.round(180 * arcFade), 26, 159, 255));
             tmpRect.set(cx - rOuter, cy - rOuter, cx + rOuter, cy + rOuter);
-            float start1 = -90f + p * 190f;
+            float start1 = -90f + p * 340f;
             canvas.drawArc(tmpRect, start1, 130f * arcDraw, false, strokePaint);
             canvas.drawArc(tmpRect, start1 + 180f, 130f * arcDraw, false, strokePaint);
 
             strokePaint.setStrokeWidth(dp(1.5f));
             strokePaint.setColor(Color.argb(Math.round(150 * arcFade), 102, 192, 244));
             tmpRect.set(cx - rInner, cy - rInner, cx + rInner, cy + rInner);
-            float start2 = 40f - p * 210f;
+            float start2 = 40f - p * 380f;
             canvas.drawArc(tmpRect, start2, 165f * arcDraw, false, strokePaint);
             canvas.drawArc(tmpRect, start2 + 195f, 110f * arcDraw, false, strokePaint);
         }
@@ -341,8 +341,12 @@ public class BootSplashView extends View {
             triPath.close();
             canvas.drawPath(triPath, paint);
 
-            // Diagonal specular sheen sweeping across the emblem (0.42 -> 0.72)
-            float sheenT = range(p, 0.42f, 0.72f);
+            // Diagonal specular sheen sweeping across the emblem (primary + secondary gleam)
+            float sheenT1 = range(p, 0.42f, 0.62f);
+            float sheenT2 = range(p, 0.68f, 0.84f);
+            float sheenT = (sheenT1 > 0.001f && sheenT1 < 0.999f) ? sheenT1
+                : ((sheenT2 > 0.001f && sheenT2 < 0.999f) ? sheenT2 : 0f);
+            int sheenAlpha = (sheenT1 > 0.001f && sheenT1 < 0.999f) ? 145 : 105;
             if (sheenT > 0.001f && sheenT < 0.999f) {
                 canvas.save();
                 clipPath.reset();
@@ -358,7 +362,7 @@ public class BootSplashView extends View {
                 sheenPath.close();
                 paint.setShader(new LinearGradient(
                     sx - sw, 0f, sx + sw, 0f,
-                    new int[] { Color.TRANSPARENT, Color.argb(145, 255, 255, 255), Color.TRANSPARENT },
+                    new int[] { Color.TRANSPARENT, Color.argb(sheenAlpha, 255, 255, 255), Color.TRANSPARENT },
                     null, Shader.TileMode.CLAMP
                 ));
                 canvas.drawPath(sheenPath, paint);

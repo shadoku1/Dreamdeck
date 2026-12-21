@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
     private int sfxTabId;
     private int sfxMenuOpenId;
     private int sfxMenuBackId;
-    private int sfxStartupId;
+    private BootVideoView activeBootVideo = null;
     private BootSplashView activeBootSplash = null;
     private MediaPlayer bootSoundPlayer = null;
     private boolean soundPoolReady = false;
@@ -889,7 +889,6 @@ public class MainActivity extends Activity {
             sfxTabId = soundPool.load(this, R.raw.sfx_tab, 1);
             sfxMenuOpenId = soundPool.load(this, R.raw.sfx_menu_open, 1);
             sfxMenuBackId = soundPool.load(this, R.raw.sfx_menu_back, 1);
-            sfxStartupId = soundPool.load(this, R.raw.sfx_startup, 1);
             soundPoolReady = true;
         } catch (Throwable t) {
             android.util.Log.w("BublineDexHub", "initSounds failed: " + t);
@@ -943,6 +942,11 @@ public class MainActivity extends Activity {
 
     private void releaseBootIntro() {
         releaseBootSound();
+        if (activeBootVideo != null) {
+            activeBootVideo.cancelSilently();
+            if (rootLayout != null) rootLayout.removeView(activeBootVideo);
+            activeBootVideo = null;
+        }
         if (activeBootSplash != null) {
             activeBootSplash.cancelSilently();
             if (rootLayout != null) rootLayout.removeView(activeBootSplash);
@@ -953,17 +957,58 @@ public class MainActivity extends Activity {
     private void showStartupSplash() {
         if (rootLayout == null) return;
         releaseBootIntro();
+        if (videoBackdrop != null) {
+            videoBackdrop.setPlaying(false);
+        }
+
+        final BootVideoView[] vRef = new BootVideoView[1];
+        BootVideoView video = new BootVideoView(
+            this,
+            R.raw.boot_anim,
+            DeXAutoService.isUiSoundsEnabled(this),
+            () -> {
+                if (rootLayout != null && vRef[0] != null) {
+                    rootLayout.removeView(vRef[0]);
+                }
+                if (activeBootVideo == vRef[0]) {
+                    activeBootVideo = null;
+                }
+                applyBackdropMode();
+            },
+            () -> {
+                if (rootLayout != null && vRef[0] != null) {
+                    rootLayout.removeView(vRef[0]);
+                }
+                if (activeBootVideo == vRef[0]) {
+                    activeBootVideo = null;
+                }
+                showProceduralBootSplash();
+            }
+        );
+        vRef[0] = video;
+        activeBootVideo = video;
+        rootLayout.addView(video, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        video.start();
+        startupChimePlayed = true;
+    }
+
+    private void showProceduralBootSplash() {
+        if (rootLayout == null) return;
+        releaseBootIntro();
 
         String sub = isExternalDisplay() ? "DEX GAMING MODE" : "HANDHELD GAMING MODE";
         String ver = "v" + getAppVersionName();
         final BootSplashView[] ref = new BootSplashView[1];
         BootSplashView splash = new BootSplashView(this, sub, ver, () -> {
+            releaseBootSound();
             if (rootLayout != null && ref[0] != null) {
                 rootLayout.removeView(ref[0]);
             }
             if (activeBootSplash == ref[0]) {
                 activeBootSplash = null;
             }
+            applyBackdropMode();
         });
         ref[0] = splash;
         activeBootSplash = splash;
@@ -1429,16 +1474,21 @@ public class MainActivity extends Activity {
         tagLp.bottomMargin = dp(isCompact ? 4 : 8);
         heroLeft.addView(heroTagView, tagLp);
 
+        // Fixed-height hero title slot prevents ANY vertical layout jitter when switching between logos & text
+        FrameLayout heroTitleSlot = new FrameLayout(this);
+        LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(isCompact ? 46 : 66));
+        slotLp.bottomMargin = dp(2);
+        heroLeft.addView(heroTitleSlot, slotLp);
+
         heroLogoView = new ImageView(this);
         heroLogoView.setScaleType(ImageView.ScaleType.FIT_START);
-        heroLogoView.setAdjustViewBounds(true);
-        heroLogoView.setMaxHeight(dp(isCompact ? 46 : 72));
-        heroLogoView.setMaxWidth(dp(isCompact ? 260 : 420));
+        heroLogoView.setAdjustViewBounds(false);
         heroLogoView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, dp(isCompact ? 44 : 68));
-        hlLp.bottomMargin = dp(2);
-        heroLeft.addView(heroLogoView, hlLp);
+        FrameLayout.LayoutParams hlLp = new FrameLayout.LayoutParams(
+            dp(isCompact ? 240 : 380), dp(isCompact ? 42 : 60));
+        hlLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        heroTitleSlot.addView(heroLogoView, hlLp);
 
         heroTitleView = new TextView(this);
         heroTitleView.setText("DreamDeck");
@@ -1448,8 +1498,10 @@ public class MainActivity extends Activity {
         heroTitleView.setMaxLines(1);
         heroTitleView.setEllipsize(TextUtils.TruncateAt.END);
         heroTitleView.setShadowLayer(14f, 0f, 4f, Color.parseColor("#CC000000"));
-        heroLeft.addView(heroTitleView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams htLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        heroTitleSlot.addView(heroTitleView, htLp);
 
         heroSubView = new TextView(this);
         heroSubView.setText("Scanning installed library...");
@@ -1548,7 +1600,7 @@ public class MainActivity extends Activity {
                 videoBackdrop.setVisibility(View.VISIBLE);
                 videoBackdrop.setAlpha(1.0f);
                 videoBackdrop.setVideoPath(videoPath);
-                videoBackdrop.setPlaying(true);
+                videoBackdrop.setPlaying(activeBootVideo == null);
                 if (scrimV != null) scrimV.setAlpha(0.55f);
                 if (scrimL != null) scrimL.setAlpha(0.28f);
             } else {
@@ -1575,7 +1627,7 @@ public class MainActivity extends Activity {
                 videoBackdrop.setVisibility(View.VISIBLE);
                 videoBackdrop.setAlpha(0.62f);
                 videoBackdrop.setVideoPath(videoPath);
-                videoBackdrop.setPlaying(true);
+                videoBackdrop.setPlaying(activeBootVideo == null);
             } else {
                 if (videoBackdrop != null) {
                     videoBackdrop.setPlaying(false);
@@ -1979,7 +2031,7 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("import_wp", "Import Local .mp4", false, "PICK", "PICK"));
                 menuEntries.add(new MenuEntry("xmb_theme", "XMB Wave Theme", xmbTheme != 0, LiveBackdropView.THEME_NAMES[xmbTheme].toUpperCase(Locale.US), "NOIR"));
                 menuEntries.add(new MenuEntry("dyn_accent", "Dynamic Accent", dynAccent, "ON", "OFF"));
-                menuEntries.add(new MenuEntry("hero_logos", "Hero Clear Logos", heroLogos, "ON", "OFF"));
+                menuEntries.add(new MenuEntry("hero_logos", "Carousel Clear Logos", heroLogos, "ON", "OFF"));
                 boolean bootAnim = DeXAutoService.isBootAnimEnabled(this);
                 menuEntries.add(new MenuEntry("boot_anim", "Boot Animation", bootAnim, "ON", "OFF"));
                 menuEntries.add(new MenuEntry("replay_boot", "Replay Boot Intro", false, "PLAY", "PLAY"));
@@ -2307,9 +2359,10 @@ public class MainActivity extends Activity {
                 boolean next = !DeXAutoService.isHeroLogosEnabled(this);
                 DeXAutoService.setHeroLogosEnabled(this, next);
                 lastHeroLogoKey = null;
+                rebuildCarousel();
                 AppEntry cur = getSelectedEntry();
                 if (cur != null) updateHeroLogo(cur);
-                Toast.makeText(this, next ? "Hero Clear Logos: ON" : "Hero Clear Logos: OFF", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, next ? "Carousel Clear Logos: ON" : "Classic Box Art: ON", Toast.LENGTH_SHORT).show();
                 updateMenuVisuals();
                 break;
             }
@@ -3413,24 +3466,48 @@ public class MainActivity extends Activity {
         for (int i = 0; i < list.size(); i++) {
             final int idx = i;
             final AppEntry entry = list.get(i);
-            final boolean isWide = (activeTab == TAB_GAMES && i == 0);
-            int cw = dp(isWide ? wideCardWDp : cardWDp);
+            final boolean useFloatingLogo = DeXAutoService.isHeroLogosEnabled(this)
+                && entry.isGame && entry.media.logo != null && activeTab != TAB_ALL_APPS;
+            final boolean isWide = !useFloatingLogo && (activeTab == TAB_GAMES && i == 0);
+            int cw = useFloatingLogo
+                ? dp(isCompact ? 185 : 270)
+                : dp(isWide ? wideCardWDp : cardWDp);
 
             FrameLayout card = new FrameLayout(this);
             card.setFocusable(false);
-            card.setClipChildren(true);
-            card.setClipToOutline(true);
-            card.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rad);
-                }
-            });
-            card.setBackground(roundBg(Color.parseColor("#11192B"), CARD_RADIUS_DP, Color.parseColor("#FF2A3544"), 1));
+            if (useFloatingLogo) {
+                card.setTag("logo_card");
+                card.setBackground(null);
+                card.setClipChildren(false);
+                card.setClipToOutline(false);
+                card.setOutlineProvider(null);
+                card.setElevation(0f);
+            } else {
+                card.setClipChildren(true);
+                card.setClipToOutline(true);
+                card.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rad);
+                    }
+                });
+                card.setBackground(roundBg(Color.parseColor("#11192B"), CARD_RADIUS_DP, Color.parseColor("#FF2A3544"), 1));
+            }
+
+            if (useFloatingLogo) {
+                View logoAura = new View(this);
+                logoAura.setTag("logo_aura");
+                logoAura.setAlpha(0f);
+                int auraSz = dp(isCompact ? 175 : 260);
+                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(auraSz, auraSz);
+                alp.gravity = Gravity.CENTER;
+                card.addView(logoAura, alp);
+            }
 
             ImageView coverIv = new ImageView(this);
             coverIv.setTag("cover");
             coverIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (useFloatingLogo) coverIv.setVisibility(View.GONE);
             card.addView(coverIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -3447,15 +3524,16 @@ public class MainActivity extends Activity {
             ImageView logoIv = new ImageView(this);
             logoIv.setTag("logo");
             logoIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int logoPadX = dp(isCompact ? 10 : 18);
-            int logoPadY = dp(isCompact ? 12 : 24);
+            int logoPadX = dp(useFloatingLogo ? (isCompact ? 8 : 14) : (isCompact ? 10 : 18));
+            int logoPadY = dp(useFloatingLogo ? (isCompact ? 8 : 14) : (isCompact ? 12 : 24));
             logoIv.setPadding(logoPadX, logoPadY, logoPadX, logoPadY);
-            logoIv.setVisibility(View.GONE);
+            logoIv.setVisibility(useFloatingLogo ? View.VISIBLE : View.GONE);
             card.addView(logoIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             FrameLayout fallbackBox = new FrameLayout(this);
             fallbackBox.setTag("fallback");
+            if (useFloatingLogo) fallbackBox.setVisibility(View.GONE);
             fallbackBox.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[] { Color.parseColor("#18243C"), Color.parseColor("#0D1524") }
@@ -3517,7 +3595,7 @@ public class MainActivity extends Activity {
             card.addView(fallbackBox, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            if (isWide && DeXAutoService.getLastPlayedMs(this, entry.pkg) > 0L) {
+            if (!useFloatingLogo && isWide && DeXAutoService.getLastPlayedMs(this, entry.pkg) > 0L) {
                 TextView lpBadge = new TextView(this);
                 lpBadge.setText("LAST PLAYED");
                 lpBadge.setTextColor(COL_STEAM_ICE);
@@ -3537,6 +3615,7 @@ public class MainActivity extends Activity {
             View borderOverlay = new View(this);
             borderOverlay.setTag("border");
             borderOverlay.setBackground(roundBg(Color.TRANSPARENT, CARD_RADIUS_DP, Color.parseColor("#FF2A3544"), 1));
+            if (useFloatingLogo) borderOverlay.setVisibility(View.GONE);
             card.addView(borderOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -3571,6 +3650,36 @@ public class MainActivity extends Activity {
                                   final View fallbackBox) {
         pool.execute(() -> {
             ArtworkScraper.MediaPaths m = entry.media;
+            boolean isLogoCard = false;
+            try {
+                Object parent = coverIv.getParent();
+                if (parent instanceof View) {
+                    isLogoCard = "logo_card".equals(((View) parent).getTag());
+                }
+            } catch (Throwable ignored) {}
+
+            if (isLogoCard && m.logo != null) {
+                String lk = "cardlogo:" + m.logo;
+                Bitmap logoBmp = coverCache.get(lk);
+                if (logoBmp == null) {
+                    Bitmap raw = decodeSampled(m.logo, 640, 320, true);
+                    logoBmp = trimTransparentPadding(raw);
+                    if (logoBmp != null) coverCache.put(lk, logoBmp);
+                }
+                final Bitmap fLogoOnly = logoBmp;
+                if (fLogoOnly != null) {
+                    ui.post(() -> {
+                        if (needsReloadOnStart) return;
+                        coverIv.setVisibility(View.GONE);
+                        shadeV.setVisibility(View.GONE);
+                        fallbackBox.setVisibility(View.GONE);
+                        logoIv.setImageBitmap(fLogoOnly);
+                        logoIv.setVisibility(View.VISIBLE);
+                    });
+                    return;
+                }
+            }
+
             String bgSource;
             boolean hasDedicatedGrid;
             if (isWide) {
@@ -3707,15 +3816,23 @@ public class MainActivity extends Activity {
         int sinkDp = isCompact ? 2 : 4;
         long cardDur = fast ? 110L : 210L;
 
-        // Depth-of-field spring lift on cards
+        // Depth-of-field spring lift on cards (and pure floating aura for Clear Logo cards)
         for (int i = 0; i < cardViews.size(); i++) {
             FrameLayout card = cardViews.get(i);
+            boolean isLogoCard = "logo_card".equals(card.getTag());
             View border = card.findViewWithTag("border");
+            View logoAura = card.findViewWithTag("logo_aura");
             int dist = Math.abs(i - selectedIndex);
             boolean sel = (dist == 0);
-            float tScale = sel ? 1.09f : (dist == 1 ? 0.97f : 0.93f);
-            float tTransY = sel ? -dp(liftDp) : (dist == 1 ? 0f : dp(sinkDp));
-            float tAlpha = sel ? 1.0f : (dist == 1 ? 0.84f : 0.66f);
+            float tScale = isLogoCard
+                ? (sel ? 1.16f : (dist == 1 ? 0.86f : 0.76f))
+                : (sel ? 1.09f : (dist == 1 ? 0.97f : 0.93f));
+            float tTransY = isLogoCard
+                ? (sel ? -dp(isCompact ? 6 : 10) : 0f)
+                : (sel ? -dp(liftDp) : (dist == 1 ? 0f : dp(sinkDp)));
+            float tAlpha = isLogoCard
+                ? (sel ? 1.0f : (dist == 1 ? 0.62f : 0.42f))
+                : (sel ? 1.0f : (dist == 1 ? 0.84f : 0.66f));
 
             card.animate().cancel();
             if (smooth) {
@@ -3733,11 +3850,30 @@ public class MainActivity extends Activity {
                 card.setTranslationY(tTransY);
                 card.setAlpha(tAlpha);
             }
-            card.setElevation(sel ? dp(22) : (dist == 1 ? dp(6) : dp(2)));
-            if (border != null) {
-                border.setBackground(sel
-                    ? roundBg(Color.TRANSPARENT, CARD_RADIUS_DP, COL_TEXT, isCompact ? 2 : 3)
-                    : roundBg(Color.TRANSPARENT, CARD_RADIUS_DP, Color.parseColor("#FF2A3544"), 1));
+            if (isLogoCard) {
+                card.setElevation(0f);
+                if (logoAura != null) {
+                    if (sel) {
+                        GradientDrawable radial = new GradientDrawable();
+                        radial.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+                        radial.setGradientRadius(dp(isCompact ? 85 : 130));
+                        radial.setColors(new int[] {
+                            Color.argb(78, Color.red(currentAccentColor), Color.green(currentAccentColor), Color.blue(currentAccentColor)),
+                            Color.TRANSPARENT
+                        });
+                        logoAura.setBackground(radial);
+                    }
+                    logoAura.animate().cancel();
+                    if (smooth) logoAura.animate().alpha(sel ? 1f : 0f).setDuration(cardDur).start();
+                    else logoAura.setAlpha(sel ? 1f : 0f);
+                }
+            } else {
+                card.setElevation(sel ? dp(22) : (dist == 1 ? dp(6) : dp(2)));
+                if (border != null) {
+                    border.setBackground(sel
+                        ? roundBg(Color.TRANSPARENT, CARD_RADIUS_DP, COL_TEXT, isCompact ? 2 : 3)
+                        : roundBg(Color.TRANSPARENT, CARD_RADIUS_DP, Color.parseColor("#FF2A3544"), 1));
+                }
             }
         }
 
@@ -3854,40 +3990,48 @@ public class MainActivity extends Activity {
 
     private void updateHeroLogo(final AppEntry entry) {
         if (heroLogoView == null || heroTitleView == null) return;
-        if (!DeXAutoService.isHeroLogosEnabled(this) || entry.media.logo == null) {
-            lastHeroLogoKey = null;
-            heroLogoView.setVisibility(View.GONE);
-            heroTitleView.setVisibility(View.VISIBLE);
-            return;
-        }
-        final String path = entry.media.logo;
-        if (path.equals(lastHeroLogoKey) && heroLogoView.getVisibility() == View.VISIBLE) {
-            return;
-        }
-        lastHeroLogoKey = path;
-        String lk = "herologo:" + path;
-        Bitmap cached = coverCache.get(lk);
-        if (cached != null) {
-            heroLogoView.setImageBitmap(cached);
-            heroLogoView.setVisibility(View.VISIBLE);
-            heroTitleView.setVisibility(View.GONE);
-            return;
-        }
+        // Clear logos now live directly in the carousel; hero always displays crisp game title text
+        lastHeroLogoKey = null;
         heroLogoView.setVisibility(View.GONE);
         heroTitleView.setVisibility(View.VISIBLE);
-        pool.execute(() -> {
-            final Bitmap bmp = decodeSampled(path, 640, 180, true);
-            if (bmp != null) {
-                coverCache.put(lk, bmp);
-                ui.post(() -> {
-                    if (!needsReloadOnStart && path.equals(lastHeroLogoKey) && DeXAutoService.isHeroLogosEnabled(MainActivity.this)) {
-                        heroLogoView.setImageBitmap(bmp);
-                        heroLogoView.setVisibility(View.VISIBLE);
-                        heroTitleView.setVisibility(View.GONE);
+    }
+
+    private Bitmap trimTransparentPadding(Bitmap src) {
+        if (src == null) return null;
+        try {
+            int w = src.getWidth();
+            int h = src.getHeight();
+            if (w <= 4 || h <= 4) return src;
+            int[] pixels = new int[w * h];
+            src.getPixels(pixels, 0, w, 0, 0, w, h);
+
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                for (int x = 0; x < w; x++) {
+                    if (Color.alpha(pixels[row + x]) > 12) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
                     }
-                });
+                }
             }
-        });
+            if (maxX < minX || maxY < minY) return src;
+            // Small safety margin so anti-aliased edges stay crisp
+            minX = Math.max(0, minX - 2);
+            minY = Math.max(0, minY - 2);
+            maxX = Math.min(w - 1, maxX + 2);
+            maxY = Math.min(h - 1, maxY + 2);
+            int nw = maxX - minX + 1;
+            int nh = maxY - minY + 1;
+            if (nw >= w - 4 && nh >= h - 4) return src;
+            Bitmap trimmed = Bitmap.createBitmap(src, minX, minY, nw, nh);
+            if (trimmed != src) src.recycle();
+            return trimmed;
+        } catch (Throwable t) {
+            return src;
+        }
     }
 
     private void updateDynamicAccentFor(final AppEntry entry) {
@@ -4758,12 +4902,13 @@ public class MainActivity extends Activity {
         int kc = event.getKeyCode();
         int action = event.getAction();
 
-        if (activeBootSplash != null) {
+        if (activeBootVideo != null || activeBootSplash != null) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_BUTTON_B
                     || kc == KeyEvent.KEYCODE_ENTER || kc == KeyEvent.KEYCODE_DPAD_CENTER
                     || kc == KeyEvent.KEYCODE_BUTTON_START) {
-                    activeBootSplash.dismissFast();
+                    if (activeBootVideo != null) activeBootVideo.dismissFast();
+                    if (activeBootSplash != null) activeBootSplash.dismissFast();
                 }
             }
             return true;

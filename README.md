@@ -2,7 +2,7 @@
 
 > **Completely built by Gemini Neon** — a lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher** inspired by Steam Big Picture / SteamOS, built in pure Java + Android SDK with zero heavy dependencies.
 
-![DreamDeck v5.0 home screen with hero clear logo, dynamic accent, and filter/sort controls](docs/screenshot_home.png)
+![DreamDeck v5.3 home screen with floating clear logos, bold hero titles, and dynamic accent](docs/screenshot_home.png)
 
 ## Editions (Standard vs. DeX)
 
@@ -23,10 +23,10 @@ DreamDeck ships **two signed APKs** per release (same package ID `com.bubline.de
   - Supports **importing any local `.mp4`** from device storage directly into the offline single-file cache (`/sdcard/DreamDeck/wallpaper/active_wallpaper.mp4`), purging previous cached files across external and internal storage.
   - Hardware-decoded via muted `MediaPlayer` + `TextureView` (`CENTER_CROP`) and fully released when backgrounded so zero decoder slots are held during gameplay.
 - **Built-in OpenGL ES 2.0 PS3 XMB Wave Noir shader + Color Themes:** Four sweeping 3D silk-cloth ribbons with finite-difference normals, Fresnel fold glow, and floating bokeh sparkles, with **6 selectable shader themes** (*PS3 Noir*, *Steam Blue*, *Crimson*, *Emerald*, *Cyber Violet*, and *Auto-Match Selected Game*) and smooth RGB transitions.
-- **Hero Clear Logos & Dynamic Ambient Accent:** Displays transparent SteamGridDB clear logos on the hero banner when available and samples focused game/app art to subtly tint the glow orb, top hairline, active tab underline, and progress dots.
+- **Hero Clear Logos & Floating Carousel Clear Logos:** Games with cached SteamGridDB transparent logos display alpha-trimmed, floating clear logos directly on the carousel (no rectangular box, border, or shadow) with uniform framing, radial accent aura, and crisp bold game titles centered below in a jitter-free hero slot (toggleable via **Carousel Clear Logos** in **Display & Wallpaper**). Dynamic ambient accent samples focused game/app art to subtly tint the glow orb, top hairline, active tab underline, and progress dots.
 - **Adaptive controller support & audio:** Automatically detects USB-C **Abxylute S9** (even when in DualSense USB mode), Xbox/handheld gamepads, and Bluetooth DualSense/DualShock with a manual **Controller Glyphs** override (`Auto` / `S9 / Xbox` / `PlayStation`) in **Audio & Controls**. Includes smooth accelerating hold-to-scroll, carousel wrapping, and synthesized high-passed UI sound cues (`≥190 Hz`) safe for bus-powered portable monitors.
 - **Direct Dolphin ROM Launching (Native Folder Browser):** Uses Android's native system folder browser (`ACTION_OPEN_DOCUMENT_TREE` / SAF) to add Dolphin ROM folders (plus auto-scanning `/sdcard/ROMs/{Wii,GC,GameCube,Dolphin}`), launches via `AutoStartFile`, and scrapes box art automatically.
-- **Console Boot Animation & Chime:** Features a 60 FPS animated `D▸` orbital intro (`BootSplashView`) synced with a synthesized, ARZOPA-safe high-passed crystalline boot chime (`≥220 Hz`), with **Boot Animation** (`ON`/`OFF`) and **Replay Boot Intro** controls in **Display & Wallpaper** (tap or press `A`/`B`/`Start` to skip).
+- **4K Video Boot Animation & Fallback:** Plays a hardware-decoded **4K XMB boot video** (`BootVideoView` + embedded audio) edge-to-edge in landscape and letterboxed in portrait, with automatic fallback to the 60 FPS procedural `D▸` orbital intro (`BootSplashView`) and ARZOPA-safe high-passed crystalline chime (`≥220 Hz`) if hardware decoding isn't available. Includes **Boot Animation** (`ON`/`OFF`) and **Replay Boot Intro** controls in **Display & Wallpaper** (tap or press `A`/`B`/`Start` to skip).
 - **In-app GitHub updates (variant-aware):** Automatically selects the matching Standard or DeX APK from `shadoku1/Dreamdeck` releases (**DeX Edition** installs in-place via `PackageInstaller`; **Standard** opens the release APK in your browser).
 - **Automatic game artwork scraping:** Supports SteamGridDB v2 (when an API key is supplied via Quick Access or `/sdcard/BubLauncher/steamgriddb.key`) with zero-key Steam Store / CDN fallback.
 - **Optional DeX Auto-Fullscreen Accessibility Service:** Auto-launches DreamDeck when an external HDMI/USB-C display connects and snaps the launcher and launched games into borderless DeX fullscreen.
@@ -35,7 +35,7 @@ DreamDeck ships **two signed APKs** per release (same package ID `com.bubline.de
 
 | GAMES Home (Hero Clear Logo & Dynamic Accent) | APPS Console Glass Tiles |
 | :---: | :---: |
-| ![DreamDeck v5.0 GAMES home](docs/screenshot_home.png) | ![DreamDeck v5.0 APPS Console Glass tiles](docs/screenshot_apps.png) |
+| ![DreamDeck v5.3 GAMES home](docs/screenshot_home.png) | ![DreamDeck v5.0 APPS Console Glass tiles](docs/screenshot_apps.png) |
 | **Quick Access — Display & Wallpaper** | **Live Wallpaper Picker (`FEATURED` + Local `.mp4`)** |
 | ![DreamDeck v5.0 Display & Wallpaper menu](docs/screenshot_menu.png) | ![DreamDeck v5.0 Live Wallpaper picker](docs/screenshot_picker.png) |
 
