@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -32,15 +33,60 @@ public class LiveWallpaperFeed {
     private static final String TMP_NAME = "active_wallpaper.tmp";
 
     public static final String[] CATEGORIES = {
-        "Abstract", "Dark", "Sci-Fi", "Space", "Cyberpunk", "Neon", "Games", "Nature"
+        "Featured", "Abstract", "Space", "Nature", "Landscape",
+        "Synthwave", "Zelda", "Minecraft", "Hollow Knight"
     };
     public static final String[] CATEGORY_SLUGS = {
-        "tag:abstract", "tag:dark", "tag:sci-fi", "tag:space",
-        "tag:cyberpunk", "tag:neon", "tag:games", "tag:nature"
+        "curated:featured", "tag:abstract", "tag:space", "tag:nature", "tag:landscape",
+        "tag:synthwave", "tag:zelda", "tag:minecraft", "tag:hollow-knight"
     };
 
     private static final Pattern CARD_PATTERN =
         Pattern.compile("src=(/i/c/364x205/media/(\\d+)/([a-z0-9-]+)[^\"'\\s>]*)");
+    private static final Pattern TITLE_SPAN_PATTERN =
+        Pattern.compile("<span\\s+class=[\"']?ttl[\"']?[^>]*>([^<]+)</span>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALT_ATTR_PATTERN =
+        Pattern.compile("alt=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+
+    // Layer 3: Strict exact-token SFW & anti-anime-girl blocklist
+    private static final Set<String> BLOCKED_TOKENS = new HashSet<>(Arrays.asList(
+        "nsfw", "nude", "naked", "bikini", "swimsuit", "lingerie", "underwear",
+        "panties", "cleavage", "boob", "boobs", "busty", "ecchi", "hentai", "lewd",
+        "sexy", "seductive", "boudoir", "erotic", "sensual", "curvy", "barefoot",
+        "feet", "towel", "bath", "shower", "onsen", "bed", "bedroom", "bunny",
+        "succubus", "demoness", "temptress", "corset", "latex", "stockings",
+        "thigh", "thighs", "skirt", "dress", "bridal", "bride", "maid", "nurse",
+        "schoolgirl", "cosplay", "pinup", "glamour", "curtain", "blush", "kiss",
+        "lips", "anime", "waifu", "girl", "girls", "woman", "women", "lady",
+        "female", "babe", "beauty", "goddess", "moongoddess", "empress", "queen",
+        "enchantress", "witch", "valkyrie", "angel", "catgirl", "neko", "kitsune",
+        "elf", "vampire", "gothic", "doll", "idol", "vtuber", "genshin", "honkai",
+        "zenless", "wuthering", "nikke", "azur", "arknights", "fgo", "nier", "2b",
+        "tifa", "aerith", "jinx", "ahri", "dva", "widowmaker", "mercy", "lucy",
+        "talia", "arlecchino", "columbina", "raiden", "furina", "kafka", "firefly",
+        "makima", "rem", "asuka", "mai", "yor", "frieren", "miku", "hatsune",
+        "saber", "marin", "nami", "boa", "nezuko", "shinobu", "mitsuri", "esdeath",
+        "rias", "akeno", "blonde", "brunette", "redhead", "portrait", "pragmata",
+        "sniper", "batman", "breaking"
+    ));
+
+    private static final String[] BLOCKED_PHRASES = {
+        "blind-faith", "blind faith",
+        "orbital-mirror-terrace", "orbital mirror terrace",
+        "hot-spring", "hot spring",
+        "star-rail", "star rail",
+        "blue-archive", "blue archive",
+        "hu-tao", "hu tao",
+        "zero-two", "zero two",
+        "fox-girl", "fox girl",
+        "magical-girl", "magical girl",
+        "pink-hair", "pink hair",
+        "white-hair", "white hair",
+        "silver-hair", "silver hair",
+        "pin-up", "pin up",
+        "floating-bed", "floating bed",
+        "beneath-the-seventh", "beneath the seventh"
+    };
 
     public static class WallpaperItem {
         public final String id;
@@ -73,6 +119,59 @@ public class LiveWallpaperFeed {
 
     public interface DownloadProgress {
         void onProgress(long done, long total);
+    }
+
+    private static WallpaperItem curated(String id, String slug, String title, String thumbPath) {
+        return new WallpaperItem(
+            id, slug, title,
+            "https://motionbgs.com" + thumbPath,
+            "https://motionbgs.com/media/" + id + "/" + slug + ".1920x1080.mp4",
+            "https://motionbgs.com/media/" + id + "/" + slug + ".960x540.mp4",
+            false
+        );
+    }
+
+    // Layer 1: 16 hand-verified 100% SFW abstract, space, nature, synthwave & game-world loops
+    public static List<WallpaperItem> getCuratedFeatured() {
+        List<WallpaperItem> list = new ArrayList<>();
+        list.add(curated("86", "ps3-wave", "PS3 Wave", "/i/c/364x205/media/86/ps3-wave.1920x1080.jpg"));
+        list.add(curated("10046", "black-silk-waves", "Black Silk Waves", "/i/c/364x205/media/10046/black-silk-waves.3840x2160.jpg"));
+        list.add(curated("3335", "topographic-textures", "Topographic Textures", "/i/c/364x205/media/3335/topographic-textures.jpg"));
+        list.add(curated("10271", "quantum-plexus", "Quantum Plexus", "/i/c/364x205/media/10271/quantum-plexus.3840x2160.jpg"));
+        list.add(curated("5332", "circuit-board", "Circuit Board", "/i/c/364x205/media/5332/circuit-board.jpg"));
+        list.add(curated("53", "black-hole", "Black Hole", "/i/c/364x205/media/53/black-hole.jpg"));
+        list.add(curated("7498", "earth-from-space", "Earth From Space", "/i/c/364x205/media/7498/earth-from-space.3840x2160.jpg"));
+        list.add(curated("10314", "cosmic-violet-nebula", "Cosmic Violet Nebula", "/i/c/364x205/media/10314/cosmic-violet-nebula.3840x2160.jpg"));
+        list.add(curated("7365", "aurora-lake", "Aurora Lake", "/i/c/364x205/media/7365/aurora-lake.3840x2160.jpg"));
+        list.add(curated("1041", "snowfall-in-forest", "Snowfall In Forest", "/i/c/364x205/media/1041/snowfall-in-forest.jpg"));
+        list.add(curated("9969", "synthwave-delorean", "Synthwave DeLorean", "/i/c/364x205/media/9969/synthwave-delorean.3840x2160.jpg"));
+        list.add(curated("10506", "great-deku-tree", "Great Deku Tree", "/i/c/364x205/media/10506/great-deku-tree.3840x2160.jpg"));
+        list.add(curated("2978", "minecraft-sunset", "Minecraft Sunset", "/i/c/364x205/media/2978/minecraft-sunset.jpg"));
+        list.add(curated("490", "alone-hollow-knight", "Alone Hollow Knight", "/i/c/364x205/media/490/alone-hollow-knight.jpg"));
+        list.add(curated("9629", "omi-village-ghost-of-tsushima", "Omi Village (Ghost of Tsushima)", "/i/c/364x205/media/9629/omi-village-ghost-of-tsushima.3840x2160.jpg"));
+        list.add(curated("7417", "rdr-snowy-cabin", "RDR Snowy Cabin", "/i/c/364x205/media/7417/rdr-snowy-cabin.3840x2160.jpg"));
+        return list;
+    }
+
+    public static boolean isSafeWallpaper(String slug, String title, String catSlug) {
+        String sLow = (slug != null) ? slug.toLowerCase(Locale.US) : "";
+        String tLow = (title != null) ? title.toLowerCase(Locale.US) : "";
+
+        for (String phrase : BLOCKED_PHRASES) {
+            if (sLow.contains(phrase) || tLow.contains(phrase)) {
+                return false;
+            }
+        }
+
+        boolean allowPrincess = "tag:zelda".equals(catSlug);
+        String combined = sLow + " " + tLow;
+        String[] tokens = combined.split("[^a-z0-9]+");
+        for (String tok : tokens) {
+            if (tok.isEmpty()) continue;
+            if (BLOCKED_TOKENS.contains(tok)) return false;
+            if ("princess".equals(tok) && !allowPrincess) return false;
+        }
+        return true;
     }
 
     public static File getCacheDir(Context ctx) {
@@ -116,6 +215,9 @@ public class LiveWallpaperFeed {
     }
 
     public static List<WallpaperItem> fetchCategory(String catSlug) {
+        if ("curated:featured".equals(catSlug)) {
+            return getCuratedFeatured();
+        }
         List<WallpaperItem> out = new ArrayList<>();
         HttpURLConnection conn = null;
         try {
@@ -150,10 +252,30 @@ public class LiveWallpaperFeed {
                 String id = m.group(2);
                 String slug = m.group(3);
                 if (id == null || slug == null || !seen.add(id)) continue;
+
+                // Extract nearby title span / alt text for accurate SFW filtering
+                int wStart = Math.max(0, m.start() - 160);
+                int wEnd = Math.min(html.length(), m.end() + 220);
+                String snippet = html.substring(wStart, wEnd);
+                String title = slugToTitle(slug);
+                Matcher tm = TITLE_SPAN_PATTERN.matcher(snippet);
+                if (tm.find() && tm.group(1) != null && !tm.group(1).trim().isEmpty()) {
+                    title = tm.group(1).trim();
+                }
+                String altText = "";
+                Matcher am = ALT_ATTR_PATTERN.matcher(snippet);
+                if (am.find() && am.group(1) != null) {
+                    altText = am.group(1).trim();
+                }
+
+                if (!isSafeWallpaper(slug, title + " " + altText, catSlug)) {
+                    continue;
+                }
+
                 String thumbUrl = "https://motionbgs.com" + path;
                 String v1080 = "https://motionbgs.com/media/" + id + "/" + slug + ".1920x1080.mp4";
                 String v540 = "https://motionbgs.com/media/" + id + "/" + slug + ".960x540.mp4";
-                out.add(new WallpaperItem(id, slug, slugToTitle(slug), thumbUrl, v1080, v540, false));
+                out.add(new WallpaperItem(id, slug, title, thumbUrl, v1080, v540, false));
             }
         } catch (Throwable t) {
             Log.e(TAG, "fetchCategory error for " + catSlug, t);
