@@ -141,6 +141,46 @@ public class DeXAutoService extends AccessibilityService {
         prefs(ctx).edit().putString(KEY_WP_TITLE, title).apply();
     }
 
+    // 0 = AUTO, 1 = S9 / XBOX, 2 = PLAYSTATION
+    private static final String KEY_GLYPH_MODE = "glyph_mode";
+    private static final String KEY_MANUAL_GAMES = "manual_games";
+    private static final String KEY_MANUAL_APPS = "manual_apps";
+
+    public static int getGlyphMode(Context ctx) {
+        return prefs(ctx).getInt(KEY_GLYPH_MODE, 0);
+    }
+
+    public static void setGlyphMode(Context ctx, int mode) {
+        prefs(ctx).edit().putInt(KEY_GLYPH_MODE, mode).apply();
+    }
+
+    public static Set<String> getManualGames(Context ctx) {
+        Set<String> stored = prefs(ctx).getStringSet(KEY_MANUAL_GAMES, null);
+        return (stored != null) ? new HashSet<String>(stored) : new HashSet<String>();
+    }
+
+    public static Set<String> getManualApps(Context ctx) {
+        Set<String> stored = prefs(ctx).getStringSet(KEY_MANUAL_APPS, null);
+        return (stored != null) ? new HashSet<String>(stored) : new HashSet<String>();
+    }
+
+    public static void setManualCategory(Context ctx, String pkg, boolean asGame) {
+        if (pkg == null || pkg.isEmpty()) return;
+        Set<String> games = getManualGames(ctx);
+        Set<String> apps = getManualApps(ctx);
+        if (asGame) {
+            games.add(pkg);
+            apps.remove(pkg);
+        } else {
+            apps.add(pkg);
+            games.remove(pkg);
+        }
+        prefs(ctx).edit()
+            .putStringSet(KEY_MANUAL_GAMES, games)
+            .putStringSet(KEY_MANUAL_APPS, apps)
+            .apply();
+    }
+
     public static void markExternalDisplayPresent(int displayId) {
         launchedExternalDisplays.add(displayId);
     }

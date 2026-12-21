@@ -195,20 +195,26 @@ public class LiveWallpaperFeed {
         return f.exists() && f.isFile() && f.length() > MIN_VALID_BYTES;
     }
 
-    public static void clearCachedWallpaper(Context ctx) {
-        try {
-            File dir = getCacheDir(ctx);
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    if (f != null && f.isFile()) {
-                        String nm = f.getName().toLowerCase(Locale.US);
-                        if (nm.endsWith(".mp4") || nm.endsWith(".tmp")) {
-                            f.delete();
-                        }
-                    }
+    private static void purgeDir(File dir, String keepName) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f != null && f.isFile()) {
+                String nm = f.getName();
+                if (keepName != null && keepName.equals(nm)) continue;
+                String low = nm.toLowerCase(Locale.US);
+                if (low.endsWith(".mp4") || low.endsWith(".tmp")) {
+                    f.delete();
                 }
             }
+        }
+    }
+
+    public static void clearCachedWallpaper(Context ctx) {
+        try {
+            purgeDir(new File(Environment.getExternalStorageDirectory(), "DreamDeck/wallpaper"), null);
+            purgeDir(new File(ctx.getFilesDir(), "wallpaper"), null);
         } catch (Throwable t) {
             Log.w(TAG, "clearCachedWallpaper failed: " + t);
         }
@@ -381,15 +387,10 @@ public class LiveWallpaperFeed {
             throw new IllegalStateException("Downloaded file was incomplete");
         }
 
-        // Enforce strictly ONE cached wallpaper file on device storage
-        File[] existing = dir.listFiles();
-        if (existing != null) {
-            for (File f : existing) {
-                if (f != null && f.isFile() && !TMP_NAME.equals(f.getName())) {
-                    f.delete();
-                }
-            }
-        }
+        // Enforce strictly ONE cached wallpaper file across BOTH external & internal dirs
+        purgeDir(new File(Environment.getExternalStorageDirectory(), "DreamDeck/wallpaper"), TMP_NAME);
+        purgeDir(new File(ctx.getFilesDir(), "wallpaper"), TMP_NAME);
+        purgeDir(dir, TMP_NAME);
 
         File dest = new File(dir, ACTIVE_NAME);
         if (!tmp.renameTo(dest)) {
