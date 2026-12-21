@@ -1,0 +1,9 @@
+build/
+*.apk
+*.jks
+*.keystore
+*.p12
+build.local.ps1
+*.tmp
+.DS_Store
+Thumbs.db

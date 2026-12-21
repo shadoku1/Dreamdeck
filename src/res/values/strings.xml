@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dex_auto_label">DreamDeck Auto-Fullscreen</string>
+    <string name="dex_auto_desc">Auto-launches DreamDeck when an HDMI monitor connects and snaps the launcher and launched games into borderless DeX fullscreen.</string>
+</resources>

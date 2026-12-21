@@ -1,0 +1,11 @@
+# Copy this file to build.local.ps1 (gitignored) and adjust paths for your machine.
+# If omitted, build.ps1 uses ANDROID_HOME / JAVA_HOME and generates a local debug keystore.
+
+$JdkDir = 'C:\path\to\jdk-17'
+$BuildToolsDir = 'C:\path\to\android-sdk\build-tools\35.0.0'
+$AndroidJar = 'C:\path\to\android-sdk\platforms\android-35\android.jar'
+
+# Optional: custom release signing keystore (never commit this file or your keystore!)
+$KeystorePath = 'C:\path\to\your-release.jks'
+$KeyAlias = 'your-alias'
+$KeystorePass = 'your-password'
