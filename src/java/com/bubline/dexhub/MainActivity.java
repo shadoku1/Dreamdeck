@@ -326,7 +326,25 @@ public class MainActivity extends Activity {
     private TextView detailPlaytimeTv;
     private TextView detailDescTv;
     private TextView detailFavBtn;
+    private TextView detailPlayBtn;
+    private TextView detailScrapeBtn;
     private TextView detailUpdateBtn;
+    private TextView detailSgdbStatusTv;
+    private TextView detailSgdbBtn;
+    private TextView detailSsStatusTv;
+    private TextView detailSsBtn;
+    private ScrollView detailScroll;
+    private LinearLayout detailOptionsCol;
+    private TextView detailFooterTv;
+    private final List<MenuEntry> detailOptions = new ArrayList<>();
+    private final List<LinearLayout> detailOptionRows = new ArrayList<>();
+    private final List<TextView> detailOptionLabels = new ArrayList<>();
+    private final List<TextView> detailOptionBadges = new ArrayList<>();
+    private int detailFocusIdx = -1;
+    private long lastDetailNavMs = 0L;
+    private boolean detailScraping = false;
+    private String detailScrapingPkg = null;
+    private final Set<String> attemptedOpenDescPkgs = new HashSet<>();
     private int peanutsGameCount = 0;
 
     private FrameLayout artOverlay;
@@ -382,7 +400,6 @@ public class MainActivity extends Activity {
     private int menuScreen = MENU_ROOT;
     private int menuRootIndex = 0;
     private static final int MENU_ROOT = 0;
-    private static final int MENU_APP = 1;
     private static final int MENU_DISPLAY = 2;
     private static final int MENU_AUDIO = 3;
     private static final int MENU_LIBRARY = 4;
@@ -592,8 +609,33 @@ public class MainActivity extends Activity {
         computeLayoutMetrics();
         if (lastBucketKey != prevBucket) {
             stopHoldScroll();
+            stopPreviewVideo();
             int prevTab = activeTab;
             int prevSel = selectedIndex;
+
+            boolean wasMenu = menuOpen;
+            int prevMenuScreen = menuScreen;
+            int prevMenuIndex = menuIndex;
+            int prevMenuRootIndex = menuRootIndex;
+            boolean wasDetail = detailOpen;
+            AppEntry prevDetailEntry = detailEntry;
+            int prevDetailFocus = detailFocusIdx;
+            boolean wasWp = wpOpen;
+            int prevWpCat = wpCatIndex;
+            int prevWpFocus = wpFocusIndex;
+            boolean prevWpRet = wpReturnToMenu;
+            int prevWpRetScreen = wpReturnScreen;
+            int prevWpRetIndex = wpReturnIndex;
+            int prevWpRetRootIndex = wpReturnRootIndex;
+            boolean wasArt = artOpen;
+            AppEntry prevArtEntry = artEntry;
+            int prevArtSlot = artSlotIdx;
+
+            menuOpen = false;
+            detailOpen = false;
+            wpOpen = false;
+            artOpen = false;
+
             buildUi();
             updateControllerGlyphs();
             hideSystemBars();
@@ -602,6 +644,49 @@ public class MainActivity extends Activity {
             updateTabVisuals();
             rebuildCarousel();
             updateTelemetry();
+            applyBackdropMode();
+
+            if (wasMenu) {
+                menuOpen = true;
+                menuScreen = prevMenuScreen;
+                menuIndex = prevMenuIndex;
+                menuRootIndex = prevMenuRootIndex;
+                renderMenuScreen();
+                menuOverlay.setAlpha(1f);
+                menuCard.setTranslationX(0f);
+                menuOverlay.setVisibility(View.VISIBLE);
+            } else if (wasDetail && prevDetailEntry != null) {
+                openGameDetails(prevDetailEntry);
+                detailFocusIdx = Math.max(-1, Math.min(prevDetailFocus, detailOptions.size() - 1));
+                updateDetailOptionFocus(true);
+                detailOverlay.animate().cancel();
+                detailOverlay.setAlpha(1f);
+            } else if (wasWp) {
+                wpOpen = true;
+                wpReturnToMenu = prevWpRet;
+                wpReturnScreen = prevWpRetScreen;
+                wpReturnIndex = prevWpRetIndex;
+                wpReturnRootIndex = prevWpRetRootIndex;
+                wpCatIndex = prevWpCat;
+                wpFocusIndex = prevWpFocus;
+                updateWallpaperStatusLine();
+                updateWallpaperCatChips();
+                if (wpFooterView != null) {
+                    wpFooterView.setText(isPlayStationPad
+                        ? "D-Pad: Browse   " + BULLET + "   Cross: Download & Apply   " + BULLET
+                            + "   L1 / R1: Category   " + BULLET + "   Circle: Back"
+                        : "D-Pad: Browse   " + BULLET + "   A: Download & Apply   " + BULLET
+                            + "   LB / RB: Category   " + BULLET + "   B: Back");
+                }
+                wpOverlay.setAlpha(1f);
+                wpOverlay.setVisibility(View.VISIBLE);
+                if (wpItems.isEmpty()) fetchWallpaperCategory(wpCatIndex);
+                else renderWallpaperGrid(null);
+            } else if (wasArt && prevArtEntry != null) {
+                openArtPicker(prevArtEntry, prevArtSlot);
+                artOverlay.animate().cancel();
+                artOverlay.setAlpha(1f);
+            }
         }
     }
 
@@ -637,6 +722,10 @@ public class MainActivity extends Activity {
         updateTelemetry();
         applyBackdropMode();
         startPulseAnimator();
+        ExternalUpdateChecker.checkAllInstalledAsync(this, false, (c, u) -> {
+            refreshCurrentHeroMeta();
+            if (detailOpen && detailEntry != null) openGameDetails(detailEntry);
+        });
         ui.removeCallbacks(telemetryTick);
         ui.postDelayed(telemetryTick, 3000);
         if (isExternalDisplay()) {
@@ -916,17 +1005,18 @@ public class MainActivity extends Activity {
             }
         }
         if (footerHintsView != null) {
+            String xHint = hasExternalDisplayConnected()
+                ? (isPlayStationPad ? "Square: Audio" : "X: Audio")
+                : (isPlayStationPad ? "Square: Game Settings" : "X: Game Settings");
             if (isNarrow) {
-                footerHintsView.setText(isPlayStationPad ? "Cross: Play   " + BULLET + "   Triangle: Menu"
-                    : "A: Play   " + BULLET + "   Y: Menu");
+                footerHintsView.setText(isPlayStationPad
+                    ? "Cross: Play   " + BULLET + "   " + xHint + "   " + BULLET + "   Triangle: Menu"
+                    : "A: Play   " + BULLET + "   " + xHint + "   " + BULLET + "   Y: Menu");
             } else if (isCompact) {
                 footerHintsView.setText(isPlayStationPad
-                    ? "D-Pad: Browse  " + BULLET + "  Cross: Play  " + BULLET + "  Select: Fav  " + BULLET + "  Triangle: Menu"
-                    : "D-Pad: Browse  " + BULLET + "  A: Play  " + BULLET + "  Select: Fav  " + BULLET + "  Y: Menu");
+                    ? "D-Pad: Browse  " + BULLET + "  Cross: Play  " + BULLET + "  " + xHint + "  " + BULLET + "  Select: Fav  " + BULLET + "  Triangle: Menu"
+                    : "D-Pad: Browse  " + BULLET + "  A: Play  " + BULLET + "  " + xHint + "  " + BULLET + "  Select: Fav  " + BULLET + "  Y: Menu");
             } else {
-                String xHint = hasExternalDisplayConnected()
-                    ? (isPlayStationPad ? "Square: Audio" : "X: Audio")
-                    : (isPlayStationPad ? "Square: Filter" : "X: Filter");
                 footerHintsView.setText(isPlayStationPad
                     ? "D-Pad / Stick: Browse   " + BULLET + "   Cross: Play   " + BULLET
                         + "   " + xHint + "   " + BULLET + "   L2/R2: Jump   " + BULLET
@@ -940,6 +1030,11 @@ public class MainActivity extends Activity {
             drawerFooterView.setText(isPlayStationPad
                 ? "Up/Down: Select  " + BULLET + "  Left/Right: Adjust  " + BULLET + "  Cross: OK  " + BULLET + "  Circle: Back"
                 : "Up/Down: Select  " + BULLET + "  Left/Right: Adjust  " + BULLET + "  A: OK  " + BULLET + "  B: Back");
+        }
+        if (detailFooterTv != null) {
+            detailFooterTv.setText(isPlayStationPad
+                ? "D-Pad: Select  " + BULLET + "  Cross: Confirm  " + BULLET + "  Select: Fav  " + BULLET + "  Circle: Close"
+                : "D-Pad: Select  " + BULLET + "  A: Confirm  " + BULLET + "  Select: Fav  " + BULLET + "  B: Close");
         }
     }
 
@@ -2068,7 +2163,6 @@ public class MainActivity extends Activity {
         switch (menuScreen) {
             case MENU_ROOT:
                 if (menuTitleView != null) menuTitleView.setText("QUICK ACCESS");
-                menuEntries.add(new MenuEntry("sub_app", cur != null ? ("Selected: " + cur.title) : "Selected App", false, "OPEN", "OPEN"));
                 menuEntries.add(new MenuEntry("sub_display", "Display & Wallpaper", bgMode != 2, bgLabel, "STATIC"));
                 boolean dexBuild = isDexBuild();
                 menuEntries.add(new MenuEntry("sub_audio", "Audio & Controls", dexBuild ? (audioMode == 1) : (volPct > 0), dexBuild ? "HDMI" : ("VOL " + volPct + "%"), dexBuild ? "PHONE" : ("VOL " + volPct + "%")));
@@ -2078,47 +2172,6 @@ public class MainActivity extends Activity {
                 if (isExternalDisplay()) {
                     menuEntries.add(new MenuEntry("exit_desktop", "Exit to Desktop", false, "EXIT", "EXIT"));
                 }
-                break;
-
-            case MENU_APP:
-                if (menuTitleView != null) menuTitleView.setText("SELECTED APP");
-                menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
-                menuEntries.add(new MenuEntry("fav", cur != null ? ("Favorite: " + cur.title) : "Pin Favorite", isFav, "PINNED", "PIN"));
-                if (cur != null && cur.romPath == null) {
-                    menuEntries.add(new MenuEntry("toggle_category",
-                        cur.isGame ? "Move to Apps" : "Categorize as Game",
-                        cur.isGame, "GAME", "APP"));
-                }
-                if (cur != null) {
-                    menuEntries.add(new MenuEntry("game_details", "Game Details", false, "INFO", "INFO"));
-                    String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, cur.pkg, cur.emulatorPkg);
-                    ExternalUpdateChecker.Status extSt = (extTracked != null)
-                        ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
-                    if (extSt != null && extSt.checked && extSt.updateAvailable) {
-                        menuEntries.add(new MenuEntry("ext_update", "Update " + extSt.displayName, true,
-                            extSt.latestVersion, extSt.latestVersion));
-                    } else if (extTracked == null && cur.romPath == null) {
-                        ExternalUpdateChecker.StoreInfo si = ExternalUpdateChecker.getStoreInfo(this, cur.pkg);
-                        if (si != null && si.isPlayStore) {
-                            menuEntries.add(new MenuEntry("open_play_store", "Check Play Store", false, "STORE", "STORE"));
-                        }
-                    }
-                    if (cur.romPath == null) {
-                        boolean hasCustomRepo = !ExternalUpdateChecker.getCustomRepo(this, cur.pkg).isEmpty();
-                        menuEntries.add(new MenuEntry("set_ext_repo", "Update Source (GitHub)", hasCustomRepo, "CUSTOM", "AUTO"));
-                    }
-                    menuEntries.add(new MenuEntry("art_picker", "Choose Artwork", false, "PICK", "PICK"));
-                    GameMetadata.LaunchSettings ls = GameMetadata.getLaunchSettings(this, cur.pkg);
-                    menuEntries.add(new MenuEntry("launch_cfg", "Launch Settings", ls.hasAnyOverride(), "CUSTOM", "GLOBAL"));
-                    menuEntries.add(new MenuEntry("edit_title", "Edit Display Title", !DeXAutoService.getCustomTitle(this, cur.pkg).isEmpty(), "CUSTOM", "EDIT"));
-                    menuEntries.add(new MenuEntry("edit_tag", "Edit Platform Tag", !DeXAutoService.getCustomTag(this, cur.pkg).isEmpty(), cur.tag, cur.tag));
-                }
-                menuEntries.add(new MenuEntry("scrape_one", "Scrape Artwork", ArtworkScraper.isRunning(), "BUSY", "AUTO"));
-                if (cur != null && cur.romPath == null) {
-                    menuEntries.add(new MenuEntry("app_info", "App Info", false, "OPEN", "OPEN"));
-                    menuEntries.add(new MenuEntry("uninstall_app", "Uninstall App", false, "REMOVE", "REMOVE"));
-                }
-                menuEntries.add(new MenuEntry("hide_app", cur != null ? ("Hide: " + cur.title) : "Hide App", false, "HIDE", "HIDE"));
                 break;
 
             case MENU_DISPLAY:
@@ -2365,61 +2418,12 @@ public class MainActivity extends Activity {
         String id = menuEntries.get(idx).id;
 
         if ("back".equals(id)) { navigateMenuBack(); return; }
-        if ("sub_app".equals(id)) { openSubMenu(MENU_APP, idx); return; }
         if ("sub_display".equals(id)) { openSubMenu(MENU_DISPLAY, idx); return; }
         if ("sub_audio".equals(id)) { openSubMenu(MENU_AUDIO, idx); return; }
         if ("sub_library".equals(id)) { openSubMenu(MENU_LIBRARY, idx); return; }
         if ("sub_system".equals(id)) { openSubMenu(MENU_SYSTEM, idx); return; }
 
         switch (id) {
-            case "fav":
-                toggleFavoriteSelected();
-                updateMenuVisuals();
-                break;
-            case "toggle_category": {
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) {
-                    boolean makeGame = !cur.isGame;
-                    DeXAutoService.setManualCategory(this, cur.pkg, makeGame);
-                    Toast.makeText(this,
-                        cur.title + (makeGame ? " moved to GAMES" : " moved to APPS"),
-                        Toast.LENGTH_SHORT).show();
-                    closeQuickMenu(false);
-                    scanLibraryAsync();
-                }
-                break;
-            }
-            case "game_details": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) openGameDetails(cur);
-                break;
-            }
-            case "ext_update": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) {
-                    String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, cur.pkg, cur.emulatorPkg);
-                    ExternalUpdateChecker.Status extSt = (extTracked != null)
-                        ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
-                    if (extSt != null && extSt.releaseUrl != null && !extSt.releaseUrl.isEmpty()) {
-                        openUrlInBrowser(extSt.releaseUrl);
-                    }
-                }
-                break;
-            }
-            case "open_play_store": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) openPlayStorePage(cur.pkg);
-                break;
-            }
-            case "set_ext_repo": {
-                closeQuickMenu();
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) showCustomRepoDialog(cur);
-                break;
-            }
             case "peanuts_setup":
                 closeQuickMenu();
                 showPeanutsSetupDialog();
@@ -2448,18 +2452,6 @@ public class MainActivity extends Activity {
                     }
                 });
                 break;
-            case "art_picker": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) openArtPicker(cur, 0);
-                break;
-            }
-            case "launch_cfg": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) showLaunchSettingsDialog(cur);
-                break;
-            }
             case "preview_vid": {
                 boolean next = !DeXAutoService.isPreviewVideosEnabled(this);
                 DeXAutoService.setPreviewVideosEnabled(this, next);
@@ -2476,53 +2468,6 @@ public class MainActivity extends Activity {
                 closeQuickMenu(false);
                 showScreenScraperDialog();
                 break;
-            case "scrape_one": {
-                closeQuickMenu();
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) {
-                    Toast.makeText(this, "Re-scraping art for " + cur.title + "...", Toast.LENGTH_SHORT).show();
-                    List<ArtworkScraper.ScrapeTarget> one = new ArrayList<>();
-                    one.add(new ArtworkScraper.ScrapeTarget(
-                        cur.pkg, cur.title, RomScanner.guessScreenScraperSystemId(cur.tag, cur.romPath)));
-                    runScraper(one, true);
-                }
-                break;
-            }
-            case "hide_app": {
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) {
-                    DeXAutoService.hideApp(this, cur.pkg);
-                    Toast.makeText(this, "Hidden: " + cur.title, Toast.LENGTH_SHORT).show();
-                    rebuildFilteredLists();
-                    rebuildCarousel();
-                }
-                updateMenuVisuals();
-                break;
-            }
-            case "edit_title": {
-                closeQuickMenu();
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) showEditTitleDialog(cur);
-                break;
-            }
-            case "edit_tag": {
-                closeQuickMenu();
-                AppEntry cur = getSelectedEntry();
-                if (cur != null) showEditTagDialog(cur);
-                break;
-            }
-            case "app_info": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null && cur.romPath == null) openAppInfo(cur.pkg);
-                break;
-            }
-            case "uninstall_app": {
-                closeQuickMenu(false);
-                AppEntry cur = getSelectedEntry();
-                if (cur != null && cur.romPath == null) uninstallApp(cur.pkg);
-                break;
-            }
             case "import_wp":
                 closeQuickMenu(false);
                 openLocalWallpaperPicker();
@@ -3181,6 +3126,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this,
                     ArtworkScraper.hasApiKey(this) ? "SteamGridDB key saved! Scraping..." : "Key cleared (using Steam CDN fallback)",
                     Toast.LENGTH_SHORT).show();
+                if (detailOpen) refreshDetailScraperStatus();
                 triggerAutoScrape(true);
             })
             .setNeutralButton("Open API Page", (d, w) -> openUrlInBrowser("https://www.steamgriddb.com/profile/preferences/api"))
@@ -3501,6 +3447,26 @@ public class MainActivity extends Activity {
                 if (selectedIndex >= activeList().size()) selectedIndex = 0;
                 needsReloadOnStart = false;
                 rebuildCarousel();
+                if (detailOpen && detailEntry != null) {
+                    String wantPkg = detailEntry.pkg;
+                    boolean isHidden = DeXAutoService.getHiddenApps(this).contains(wantPkg);
+                    AppEntry refreshed = null;
+                    if (!isHidden) {
+                        for (AppEntry e : rawGames) {
+                            if (wantPkg.equals(e.pkg)) { refreshed = e; break; }
+                        }
+                        if (refreshed == null) {
+                            for (AppEntry e : rawAllApps) {
+                                if (wantPkg.equals(e.pkg)) { refreshed = e; break; }
+                            }
+                        }
+                    }
+                    if (refreshed != null) {
+                        openGameDetails(refreshed);
+                    } else {
+                        closeGameDetails();
+                    }
+                }
                 if (!autoScrapeQueued) {
                     autoScrapeQueued = true;
                     triggerAutoScrape(false);
@@ -3603,7 +3569,7 @@ public class MainActivity extends Activity {
         for (AppEntry e : rawGames) {
             if (showToast || e.media.needsScrape()) {
                 targets.add(new ArtworkScraper.ScrapeTarget(
-                    e.pkg, e.title, RomScanner.guessScreenScraperSystemId(e.tag, e.romPath)));
+                    e.pkg, e.title, RomScanner.guessScreenScraperSystemId(e.tag, e.romPath), e.tag));
             }
         }
         if (targets.isEmpty()) return;
@@ -5233,16 +5199,23 @@ public class MainActivity extends Activity {
                     if (event.getRepeatCount() == 0) closeGameDetails();
                     return true;
                 }
+                if (kc == KeyEvent.KEYCODE_DPAD_UP) {
+                    stepDetailFocus(-1);
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    stepDetailFocus(1);
+                    return true;
+                }
                 if ((kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER)
                     && event.getRepeatCount() == 0) {
-                    AppEntry e = detailEntry;
-                    closeGameDetails();
-                    if (e != null) launchEntry(e, (activeTab == TAB_GAMES) || e.isGame);
+                    executeDetailOption(detailFocusIdx);
                     return true;
                 }
                 if (kc == KeyEvent.KEYCODE_BUTTON_SELECT && event.getRepeatCount() == 0 && detailEntry != null) {
                     boolean added = DeXAutoService.toggleFavorite(this, detailEntry.pkg);
                     refreshDetailFavButton();
+                    renderDetailOptions();
                     Toast.makeText(this, added ? "Pinned to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
                     rebuildFilteredLists();
                     rebuildCarousel();
@@ -5405,6 +5378,11 @@ public class MainActivity extends Activity {
                 if (hy > 0.50f || ly > 0.50f) { stepWallpaperFocus(wpCols); return true; }
                 return true;
             }
+            if (detailOpen) {
+                if (hy < -0.50f || ly < -0.50f) { stepDetailFocus(-1); return true; }
+                if (hy > 0.50f || ly > 0.50f) { stepDetailFocus(1); return true; }
+                return true;
+            }
             if (menuOpen) {
                 if (hy < -0.50f || ly < -0.50f) { stepMenu(-1); return true; }
                 if (hy > 0.50f || ly > 0.50f) { stepMenu(1); return true; }
@@ -5547,9 +5525,9 @@ public class MainActivity extends Activity {
 
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
             isCompact ? ViewGroup.LayoutParams.MATCH_PARENT : dp(860),
-            ViewGroup.LayoutParams.WRAP_CONTENT);
+            ViewGroup.LayoutParams.MATCH_PARENT);
         clp.gravity = Gravity.CENTER;
-        int m = dp(isCompact ? 14 : 32);
+        int m = dp(isCompact ? 12 : 28);
         clp.setMargins(m, m, m, m);
         overlay.addView(card, clp);
 
@@ -5593,24 +5571,32 @@ public class MainActivity extends Activity {
         detailPlaytimeTv.setPadding(0, dp(4), 0, dp(8));
         infoCol.addView(detailPlaytimeTv);
 
-        // Action pills row
+        // Action pills row (horizontally scrollable so pills never clip on narrow screens)
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setFocusable(false);
+        actionsScroll.setDefaultFocusHighlightEnabled(false);
+        infoCol.addView(actionsScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        infoCol.addView(actions, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        actionsScroll.addView(actions, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView playBtn = makeDetailActionBtn(PLAY + "  PLAY", COL_GREEN, v -> {
+        detailPlayBtn = makeDetailActionBtn(PLAY + "  PLAY", COL_GREEN, v -> {
             AppEntry e = detailEntry;
             closeGameDetails();
             if (e != null) launchEntry(e, (activeTab == TAB_GAMES) || e.isGame);
         });
-        actions.addView(playBtn);
+        actions.addView(detailPlayBtn);
 
         detailFavBtn = makeDetailActionBtn("FAVORITE", Color.parseColor("#FF243244"), v -> {
             if (detailEntry == null) return;
             boolean added = DeXAutoService.toggleFavorite(this, detailEntry.pkg);
             refreshDetailFavButton();
+            renderDetailOptions();
             Toast.makeText(this, added ? "Pinned to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
             rebuildFilteredLists();
             rebuildCarousel();
@@ -5630,6 +5616,14 @@ public class MainActivity extends Activity {
         alp.leftMargin = dp(8);
         actions.addView(artBtn, alp);
 
+        detailScrapeBtn = makeDetailActionBtn("SCRAPE", Color.parseColor("#FF243244"), v -> {
+            if (detailEntry != null) scrapeSingleGameFromDetails(detailEntry);
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = dp(8);
+        actions.addView(detailScrapeBtn, slp);
+
         TextView cfgBtn = makeDetailActionBtn("SETTINGS", Color.parseColor("#FF243244"), v -> {
             AppEntry e = detailEntry;
             if (e != null) showLaunchSettingsDialog(e);
@@ -5640,15 +5634,7 @@ public class MainActivity extends Activity {
         actions.addView(cfgBtn, glp);
 
         detailUpdateBtn = makeDetailActionBtn("UPDATE", Color.parseColor("#FFB45309"), v -> {
-            if (detailEntry == null) return;
-            String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, detailEntry.pkg, detailEntry.emulatorPkg);
-            ExternalUpdateChecker.Status extSt = (extTracked != null)
-                ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
-            if (extSt != null && extSt.releaseUrl != null && !extSt.releaseUrl.isEmpty()) {
-                openUrlInBrowser(extSt.releaseUrl);
-            } else {
-                openPlayStorePage(detailEntry.pkg);
-            }
+            if (detailEntry != null) handleGameUpdateAction(detailEntry);
         });
         detailUpdateBtn.setVisibility(View.GONE);
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
@@ -5667,17 +5653,19 @@ public class MainActivity extends Activity {
         closeX.setOnClickListener(v -> closeGameDetails());
         top.addView(closeX);
 
-        // Scrollable synopsis + gameplay screenshot
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
+        // Scrollable synopsis + screenshot + metadata sources + all per-game options
+        detailScroll = new ScrollView(this);
+        detailScroll.setVerticalScrollBarEnabled(false);
+        detailScroll.setFocusable(false);
+        detailScroll.setDefaultFocusHighlightEnabled(false);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         svLp.topMargin = dp(14);
-        card.addView(sv, svLp);
+        card.addView(detailScroll, svLp);
 
         LinearLayout bodyCol = new LinearLayout(this);
         bodyCol.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(bodyCol);
+        detailScroll.addView(bodyCol);
 
         detailDescTv = new TextView(this);
         detailDescTv.setTextColor(Color.parseColor("#DCE3EC"));
@@ -5693,6 +5681,116 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(isCompact ? 120 : 185));
         shotLp.topMargin = dp(12);
         bodyCol.addView(detailShotIv, shotLp);
+
+        // Metadata Sources Status Bar (live health checks + one-tap Setup/Edit)
+        LinearLayout srcBox = new LinearLayout(this);
+        srcBox.setOrientation(LinearLayout.VERTICAL);
+        srcBox.setBackground(roundBg(Color.parseColor("#FF141D29"), 8, COL_STEAM_HAIRLINE, 1));
+        int srcPadH = dp(isCompact ? 10 : 14);
+        int srcPadV = dp(isCompact ? 6 : 8);
+        srcBox.setPadding(srcPadH, srcPadV, srcPadH, srcPadV);
+        LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srcLp.topMargin = dp(12);
+        bodyCol.addView(srcBox, srcLp);
+
+        LinearLayout sgdbRow = new LinearLayout(this);
+        sgdbRow.setOrientation(LinearLayout.HORIZONTAL);
+        sgdbRow.setGravity(Gravity.CENTER_VERTICAL);
+        srcBox.addView(sgdbRow, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView sgdbLbl = new TextView(this);
+        sgdbLbl.setText("SteamGridDB");
+        sgdbLbl.setTextColor(COL_TEXT);
+        sgdbLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        sgdbLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 12);
+        sgdbRow.addView(sgdbLbl, new LinearLayout.LayoutParams(
+            dp(isCompact ? 92 : 112), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        detailSgdbStatusTv = new TextView(this);
+        detailSgdbStatusTv.setTextColor(COL_MUTED);
+        detailSgdbStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
+        detailSgdbStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 11.5f);
+        detailSgdbStatusTv.setSingleLine(true);
+        detailSgdbStatusTv.setEllipsize(TextUtils.TruncateAt.END);
+        sgdbRow.addView(detailSgdbStatusTv, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        detailSgdbBtn = makeDetailActionBtn("SETUP", COL_STEAM_BLUE, v -> showApiKeyDialog());
+        detailSgdbBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
+        detailSgdbBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams sgBtnLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sgBtnLp.leftMargin = dp(8);
+        sgdbRow.addView(detailSgdbBtn, sgBtnLp);
+
+        View srcDiv = new View(this);
+        srcDiv.setBackgroundColor(COL_STEAM_HAIRLINE);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        divLp.topMargin = dp(isCompact ? 5 : 6);
+        divLp.bottomMargin = dp(isCompact ? 5 : 6);
+        srcBox.addView(srcDiv, divLp);
+
+        LinearLayout ssRow = new LinearLayout(this);
+        ssRow.setOrientation(LinearLayout.HORIZONTAL);
+        ssRow.setGravity(Gravity.CENTER_VERTICAL);
+        srcBox.addView(ssRow, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView ssLbl = new TextView(this);
+        ssLbl.setText("ScreenScraper");
+        ssLbl.setTextColor(COL_TEXT);
+        ssLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        ssLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 12);
+        ssRow.addView(ssLbl, new LinearLayout.LayoutParams(
+            dp(isCompact ? 92 : 112), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        detailSsStatusTv = new TextView(this);
+        detailSsStatusTv.setTextColor(COL_MUTED);
+        detailSsStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
+        detailSsStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 11.5f);
+        detailSsStatusTv.setSingleLine(true);
+        detailSsStatusTv.setEllipsize(TextUtils.TruncateAt.END);
+        ssRow.addView(detailSsStatusTv, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        detailSsBtn = makeDetailActionBtn("SETUP", COL_STEAM_BLUE, v -> showScreenScraperDialog());
+        detailSsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
+        detailSsBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams ssBtnLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ssBtnLp.leftMargin = dp(8);
+        ssRow.addView(detailSsBtn, ssBtnLp);
+
+        TextView optHdr = new TextView(this);
+        optHdr.setText("GAME OPTIONS");
+        optHdr.setTextColor(COL_MUTED);
+        optHdr.setTypeface(Typeface.DEFAULT_BOLD);
+        optHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
+        optHdr.setLetterSpacing(0.12f);
+        LinearLayout.LayoutParams ohLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ohLp.topMargin = dp(14);
+        ohLp.bottomMargin = dp(6);
+        bodyCol.addView(optHdr, ohLp);
+
+        detailOptionsCol = new LinearLayout(this);
+        detailOptionsCol.setOrientation(LinearLayout.VERTICAL);
+        bodyCol.addView(detailOptionsCol, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        detailFooterTv = new TextView(this);
+        detailFooterTv.setTextColor(COL_MUTED);
+        detailFooterTv.setTypeface(Typeface.DEFAULT_BOLD);
+        detailFooterTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
+        detailFooterTv.setSingleLine(true);
+        detailFooterTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams dfLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dfLp.topMargin = dp(8);
+        card.addView(detailFooterTv, dfLp);
 
         return overlay;
     }
@@ -5719,14 +5817,462 @@ public class MainActivity extends Activity {
         detailFavBtn.setBackground(roundBg(fav ? COL_STEAM_BLUE : Color.parseColor("#FF243244"), 6, COL_STEAM_HAIRLINE, 1));
     }
 
+    private void refreshDetailScrapeButton() {
+        if (detailScrapeBtn == null) return;
+        boolean busyHere = detailScraping && detailEntry != null && detailEntry.pkg.equals(detailScrapingPkg);
+        detailScrapeBtn.setText(busyHere ? "SCRAPING..." : "SCRAPE");
+        detailScrapeBtn.setBackground(roundBg(busyHere ? COL_STEAM_BLUE : Color.parseColor("#FF243244"), 6, COL_STEAM_HAIRLINE, 1));
+        if (detailOpen) renderDetailOptions();
+    }
+
+    private void renderDetailOptions() {
+        if (detailOptionsCol == null || detailEntry == null) return;
+        final AppEntry entry = detailEntry;
+        detailOptions.clear();
+        detailOptionRows.clear();
+        detailOptionLabels.clear();
+        detailOptionBadges.clear();
+        detailOptionsCol.removeAllViews();
+
+        boolean isFav = DeXAutoService.isFavorite(this, entry.pkg);
+        detailOptions.add(new MenuEntry("fav", "Favorite: " + entry.title, isFav, "PINNED", "PIN"));
+        if (entry.romPath == null) {
+            detailOptions.add(new MenuEntry("toggle_category",
+                entry.isGame ? "Move to Apps" : "Categorize as Game",
+                entry.isGame, "GAME", "APP"));
+        }
+        GameMetadata.LaunchSettings ls = GameMetadata.getLaunchSettings(this, entry.pkg);
+        detailOptions.add(new MenuEntry("launch_cfg", "Launch Settings", ls.hasAnyOverride(), "CUSTOM", "GLOBAL"));
+        detailOptions.add(new MenuEntry("art_picker", "Choose Artwork", false, "PICK", "PICK"));
+        detailOptions.add(new MenuEntry("scrape_one", "Scrape Artwork & Metadata",
+            detailScraping || ArtworkScraper.isRunning(), "BUSY", "AUTO"));
+        detailOptions.add(new MenuEntry("edit_title", "Edit Display Title",
+            !DeXAutoService.getCustomTitle(this, entry.pkg).isEmpty(), "CUSTOM", "EDIT"));
+        detailOptions.add(new MenuEntry("edit_tag", "Edit Platform Tag",
+            !DeXAutoService.getCustomTag(this, entry.pkg).isEmpty(), entry.tag, entry.tag));
+
+        String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, entry.pkg, entry.emulatorPkg);
+        ExternalUpdateChecker.Status extSt = (extTracked != null)
+            ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+        if (extSt != null && extSt.checked && extSt.updateAvailable) {
+            boolean extPlay = isPlayStoreManaged(extTracked);
+            detailOptions.add(new MenuEntry("ext_update",
+                extPlay ? ("Update in Play Store: " + extSt.displayName) : ("Update " + extSt.displayName),
+                true,
+                extPlay ? "PLAY STORE" : extSt.latestVersion,
+                extPlay ? "PLAY STORE" : extSt.latestVersion));
+        } else if (entry.romPath == null && isPlayStoreManaged(entry.pkg)) {
+            detailOptions.add(new MenuEntry("open_play_store", "Update in Play Store", false, "PLAY STORE", "PLAY STORE"));
+        }
+        if (entry.romPath == null) {
+            boolean hasCustomRepo = !ExternalUpdateChecker.getCustomRepo(this, entry.pkg).isEmpty();
+            detailOptions.add(new MenuEntry("set_ext_repo", "Update Source (GitHub)", hasCustomRepo, "CUSTOM", "AUTO"));
+            detailOptions.add(new MenuEntry("app_info", "App Info", false, "OPEN", "OPEN"));
+            detailOptions.add(new MenuEntry("uninstall_app", "Uninstall App", false, "REMOVE", "REMOVE"));
+        }
+        detailOptions.add(new MenuEntry("hide_app", "Hide: " + entry.title, false, "HIDE", "HIDE"));
+
+        if (detailFocusIdx >= detailOptions.size()) detailFocusIdx = detailOptions.size() - 1;
+        if (detailFocusIdx < -1) detailFocusIdx = -1;
+
+        for (int i = 0; i < detailOptions.size(); i++) {
+            final int idx = i;
+            MenuEntry me = detailOptions.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(isCompact ? 9 : 11), dp(10), dp(isCompact ? 9 : 11));
+            row.setFocusable(false);
+            row.setDefaultFocusHighlightEnabled(false);
+            row.setOnClickListener(v -> {
+                detailFocusIdx = idx;
+                executeDetailOption(idx);
+            });
+
+            TextView lbl = new TextView(this);
+            lbl.setText(me.label);
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 11.5f : 13);
+            lbl.setTypeface(Typeface.DEFAULT_BOLD);
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView badge = new TextView(this);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setLetterSpacing(0.06f);
+            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.leftMargin = dp(8);
+            row.addView(badge, bLp);
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(isCompact ? 5 : 7);
+            detailOptionsCol.addView(row, rlp);
+
+            detailOptionRows.add(row);
+            detailOptionLabels.add(lbl);
+            detailOptionBadges.add(badge);
+        }
+        updateDetailOptionFocus(false);
+    }
+
+    private void updateDetailOptionFocus(boolean scrollToFocus) {
+        if (detailPlayBtn != null) {
+            detailPlayBtn.setBackground(roundBg(COL_GREEN, 6,
+                detailFocusIdx == -1 ? COL_TEXT : COL_STEAM_HAIRLINE,
+                detailFocusIdx == -1 ? 2 : 1));
+        }
+        for (int i = 0; i < detailOptionRows.size(); i++) {
+            boolean sel = (i == detailFocusIdx);
+            MenuEntry me = detailOptions.get(i);
+            LinearLayout row = detailOptionRows.get(i);
+            TextView lbl = detailOptionLabels.get(i);
+            TextView badge = detailOptionBadges.get(i);
+            lbl.setTextColor(sel ? COL_BG_DARK : Color.parseColor("#DCE3EC"));
+            row.setBackground(sel
+                ? roundBg(COL_TEXT, 6, 0, 0)
+                : roundBg(Color.parseColor("#FF1C2532"), 6, Color.parseColor("#FF2A3544"), 1));
+            stylePill(badge, me.active, me.pillOn, me.pillOff, sel);
+        }
+        if (scrollToFocus && detailScroll != null) {
+            if (detailFocusIdx < 0) {
+                detailScroll.post(() -> detailScroll.smoothScrollTo(0, 0));
+            } else if (detailFocusIdx < detailOptionRows.size() && detailOptionsCol != null) {
+                final View row = detailOptionRows.get(detailFocusIdx);
+                detailScroll.post(() -> {
+                    int rowTop = detailOptionsCol.getTop() + row.getTop();
+                    int targetY = rowTop - Math.max(0, (detailScroll.getHeight() - row.getHeight()) / 2);
+                    detailScroll.smoothScrollTo(0, Math.max(0, targetY));
+                });
+            }
+        }
+    }
+
+    private void stepDetailFocus(int dir) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastDetailNavMs < 110L) return;
+        lastDetailNavMs = now;
+        int maxIdx = detailOptions.size() - 1;
+        int next = detailFocusIdx + dir;
+        if (next < -1) next = maxIdx;
+        if (next > maxIdx) next = -1;
+        if (next != detailFocusIdx) {
+            detailFocusIdx = next;
+            playSfx(sfxScrollId, 0.38f, 1.0f);
+            updateDetailOptionFocus(true);
+        }
+    }
+
+    private void executeDetailOption(int idx) {
+        final AppEntry cur = detailEntry;
+        if (cur == null) return;
+        if (idx == -1) {
+            closeGameDetails();
+            launchEntry(cur, (activeTab == TAB_GAMES) || cur.isGame);
+            return;
+        }
+        if (idx < 0 || idx >= detailOptions.size()) return;
+        String id = detailOptions.get(idx).id;
+        switch (id) {
+            case "fav": {
+                boolean added = DeXAutoService.toggleFavorite(this, cur.pkg);
+                refreshDetailFavButton();
+                renderDetailOptions();
+                Toast.makeText(this, added ? "Pinned to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
+                rebuildFilteredLists();
+                rebuildCarousel();
+                break;
+            }
+            case "toggle_category": {
+                boolean makeGame = !cur.isGame;
+                DeXAutoService.setManualCategory(this, cur.pkg, makeGame);
+                Toast.makeText(this,
+                    cur.title + (makeGame ? " moved to GAMES" : " moved to APPS"),
+                    Toast.LENGTH_SHORT).show();
+                closeGameDetails();
+                scanLibraryAsync();
+                break;
+            }
+            case "launch_cfg":
+                showLaunchSettingsDialog(cur);
+                break;
+            case "art_picker":
+                closeGameDetails();
+                openArtPicker(cur, 0);
+                break;
+            case "scrape_one":
+                scrapeSingleGameFromDetails(cur);
+                renderDetailOptions();
+                break;
+            case "edit_title":
+                showEditTitleDialog(cur);
+                break;
+            case "edit_tag":
+                showEditTagDialog(cur);
+                break;
+            case "ext_update":
+                handleGameUpdateAction(cur);
+                break;
+            case "open_play_store":
+                openPlayStorePage(cur.pkg);
+                break;
+            case "set_ext_repo":
+                showCustomRepoDialog(cur);
+                break;
+            case "app_info":
+                if (cur.romPath == null) {
+                    closeGameDetails();
+                    openAppInfo(cur.pkg);
+                }
+                break;
+            case "uninstall_app":
+                if (cur.romPath == null) {
+                    closeGameDetails();
+                    uninstallApp(cur.pkg);
+                }
+                break;
+            case "hide_app":
+                DeXAutoService.hideApp(this, cur.pkg);
+                Toast.makeText(this, "Hidden: " + cur.title, Toast.LENGTH_SHORT).show();
+                closeGameDetails();
+                rebuildFilteredLists();
+                rebuildCarousel();
+                break;
+        }
+    }
+
+    private void applyDetailStatusRow(TextView statusTv, TextView btn, int status, String authErrLabel) {
+        if (statusTv == null || btn == null) return;
+        if (status == ArtworkScraper.STATUS_OK) {
+            statusTv.setText(BULLET + " Working");
+            statusTv.setTextColor(COL_GREEN);
+            btn.setText("EDIT");
+            btn.setBackground(roundBg(Color.parseColor("#FF243244"), 6, COL_STEAM_HAIRLINE, 1));
+        } else if (status == ArtworkScraper.STATUS_AUTH_ERR) {
+            statusTv.setText(BULLET + " " + authErrLabel);
+            statusTv.setTextColor(Color.parseColor("#FFF87171"));
+            btn.setText("SETUP");
+            btn.setBackground(roundBg(COL_STEAM_BLUE, 6, COL_STEAM_HAIRLINE, 1));
+        } else if (status == ArtworkScraper.STATUS_OFFLINE) {
+            statusTv.setText(BULLET + " Offline");
+            statusTv.setTextColor(COL_AMBER);
+            btn.setText("EDIT");
+            btn.setBackground(roundBg(Color.parseColor("#FF243244"), 6, COL_STEAM_HAIRLINE, 1));
+        } else if (status == ArtworkScraper.STATUS_CHECKING) {
+            statusTv.setText(BULLET + " Checking...");
+            statusTv.setTextColor(COL_STEAM_ICE);
+            btn.setText("EDIT");
+            btn.setBackground(roundBg(Color.parseColor("#FF243244"), 6, COL_STEAM_HAIRLINE, 1));
+        } else {
+            statusTv.setText(BULLET + " Not Set");
+            statusTv.setTextColor(COL_MUTED);
+            btn.setText("SETUP");
+            btn.setBackground(roundBg(COL_STEAM_BLUE, 6, COL_STEAM_HAIRLINE, 1));
+        }
+    }
+
+    private void refreshDetailScraperStatus() {
+        int sgCached = ArtworkScraper.getCachedKeyStatus(this);
+        applyDetailStatusRow(detailSgdbStatusTv, detailSgdbBtn, sgCached, "Invalid Key");
+        if (ArtworkScraper.hasApiKey(this)) {
+            ArtworkScraper.verifyApiKeyAsync(this, st -> {
+                if (detailOpen) applyDetailStatusRow(detailSgdbStatusTv, detailSgdbBtn, st, "Invalid Key");
+            });
+        }
+
+        int ssCached = ScreenScraperClient.getCachedStatus(this);
+        applyDetailStatusRow(detailSsStatusTv, detailSsBtn, ssCached, "Auth Error");
+        if (ScreenScraperClient.isConfigured(this)) {
+            ScreenScraperClient.verifyCredentialsAsync(this, st -> {
+                if (detailOpen) applyDetailStatusRow(detailSsStatusTv, detailSsBtn, st, "Auth Error");
+            });
+        }
+    }
+
+    private void scrapeSingleGameFromDetails(final AppEntry e) {
+        if (e == null || detailScraping) return;
+        final String targetPkg = e.pkg;
+        final String targetTitle = e.title;
+        detailScraping = true;
+        detailScrapingPkg = targetPkg;
+        refreshDetailScrapeButton();
+
+        attemptedOpenDescPkgs.remove(targetPkg);
+        List<ArtworkScraper.ScrapeTarget> oneTarget = new ArrayList<>();
+        oneTarget.add(new ArtworkScraper.ScrapeTarget(
+            targetPkg, targetTitle, RomScanner.guessScreenScraperSystemId(e.tag, e.romPath), e.tag));
+
+        ArtworkScraper.scrapeTargetsAsync(this, oneTarget, true, new ArtworkScraper.ScrapeCallback() {
+            @Override
+            public void onGameUpdated(String pkg, ArtworkScraper.MediaPaths paths) {
+                updateMediaForPkg(pkg, paths);
+            }
+
+            @Override
+            public void onComplete(int updatedCount, int totalChecked) {
+                detailScraping = false;
+                detailScrapingPkg = null;
+                refreshDetailScrapeButton();
+                if (totalChecked == 0) {
+                    Toast.makeText(MainActivity.this, "Auto-scrape skipped for " + targetTitle, Toast.LENGTH_SHORT).show();
+                } else if (updatedCount > 0) {
+                    Toast.makeText(MainActivity.this, "Updated artwork & metadata for " + targetTitle, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(MainActivity.this, "No new metadata found for " + targetTitle, Toast.LENGTH_SHORT).show();
+                }
+                if (detailOpen && detailEntry != null && targetPkg.equals(detailEntry.pkg)) {
+                    openGameDetails(detailEntry);
+                }
+            }
+        });
+    }
+
+    private boolean isPlayStoreManaged(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.startsWith("rom_")) return false;
+        ExternalUpdateChecker.StoreInfo si = ExternalUpdateChecker.getStoreInfo(this, pkg);
+        return si != null && si.isPlayStore;
+    }
+
+    private void handleGameUpdateAction(AppEntry entry) {
+        if (entry == null) return;
+        String extTracked = ExternalUpdateChecker.resolveTrackedPackage(this, entry.pkg, entry.emulatorPkg);
+        ExternalUpdateChecker.Status extSt = (extTracked != null)
+            ? ExternalUpdateChecker.getStatus(this, extTracked) : null;
+        String targetPkg = (extTracked != null) ? extTracked : entry.pkg;
+        if (isPlayStoreManaged(targetPkg)) {
+            openPlayStorePage(targetPkg);
+            return;
+        }
+        if (extTracked != null && extSt != null && extSt.checked && extSt.updateAvailable) {
+            startExternalInPlaceUpdate(extTracked, extSt);
+            return;
+        }
+        if (extSt != null && extSt.releaseUrl != null && !extSt.releaseUrl.isEmpty()) {
+            openUrlInBrowser(extSt.releaseUrl);
+            return;
+        }
+        if (entry.romPath == null) {
+            openPlayStorePage(entry.pkg);
+        }
+    }
+
+    private void startExternalInPlaceUpdate(final String targetPkg, final ExternalUpdateChecker.Status extSt) {
+        if (!hasManifestPermission(android.Manifest.permission.REQUEST_INSTALL_PACKAGES)) {
+            Toast.makeText(this, "Opening " + extSt.displayName + " release in browser...", Toast.LENGTH_LONG).show();
+            openUrlInBrowser(extSt.releaseUrl);
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow 'Install unknown apps' for DreamDeck, then retry", Toast.LENGTH_LONG).show();
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Throwable ignored) {}
+            return;
+        }
+        Toast.makeText(this, "Checking " + extSt.displayName + " APK...", Toast.LENGTH_SHORT).show();
+        ExternalUpdateChecker.resolveApkAssetsAsync(this, targetPkg, (assets, fallbackUrl) -> {
+            final String relUrl = (fallbackUrl != null && !fallbackUrl.isEmpty()) ? fallbackUrl : extSt.releaseUrl;
+            if (assets == null || assets.isEmpty()) {
+                Toast.makeText(this, "No direct APK in release — opening release page", Toast.LENGTH_LONG).show();
+                if (relUrl != null && !relUrl.isEmpty()) openUrlInBrowser(relUrl);
+                return;
+            }
+            if (assets.size() == 1 || assets.get(0).score > assets.get(1).score) {
+                downloadAndInstallExternalApk(targetPkg, extSt.displayName, extSt.latestVersion, assets.get(0), relUrl);
+                return;
+            }
+            String[] labels = new String[assets.size()];
+            for (int i = 0; i < assets.size(); i++) {
+                ExternalUpdateChecker.ApkAsset a = assets.get(i);
+                labels[i] = (a.size > 0L)
+                    ? String.format(Locale.US, "%s  (%.1f MB)", a.name, a.size / (1024f * 1024f))
+                    : a.name;
+            }
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Choose APK — " + extSt.displayName + " " + extSt.latestVersion)
+                .setItems(labels, (d, which) ->
+                    downloadAndInstallExternalApk(targetPkg, extSt.displayName, extSt.latestVersion, assets.get(which), relUrl))
+                .setNeutralButton("Open Release Page", (d, w) -> {
+                    if (relUrl != null && !relUrl.isEmpty()) openUrlInBrowser(relUrl);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    private void downloadAndInstallExternalApk(final String targetPkg, final String displayName,
+                                               final String version, final ExternalUpdateChecker.ApkAsset asset,
+                                               final String releaseUrl) {
+        final TextView progTv = new TextView(this);
+        progTv.setTextColor(COL_TEXT);
+        progTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        progTv.setPadding(dp(20), dp(16), dp(20), dp(16));
+        progTv.setText("Downloading " + asset.name + "...");
+
+        final AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Updating " + displayName + " (" + version + ")")
+            .setView(progTv)
+            .setCancelable(false)
+            .show();
+
+        pool.execute(() -> {
+            try {
+                AppUpdater.downloadAndInstallApk(MainActivity.this, targetPkg, displayName,
+                    asset.url, asset.size, (done, total) -> ui.post(() -> {
+                        if (total > 0L) {
+                            int pct = Math.round(done * 100f / total);
+                            progTv.setText(String.format(Locale.US,
+                                "Downloading %s... %d%% (%.1f / %.1f MB)",
+                                asset.name, pct, done / (1024f * 1024f), total / (1024f * 1024f)));
+                        } else {
+                            progTv.setText(String.format(Locale.US,
+                                "Downloading %s... %.1f MB", asset.name, done / (1024f * 1024f)));
+                        }
+                    }));
+                ui.post(() -> {
+                    try { dlg.dismiss(); } catch (Throwable ignored) {}
+                    Toast.makeText(MainActivity.this, "Ready — tap Update when prompted", Toast.LENGTH_SHORT).show();
+                });
+            } catch (final Throwable t) {
+                ui.post(() -> {
+                    try { dlg.dismiss(); } catch (Throwable ignored) {}
+                    new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Update failed — " + displayName)
+                        .setMessage(String.valueOf(t.getMessage()))
+                        .setPositiveButton("Open Release Page", (d, w) -> {
+                            if (releaseUrl != null && !releaseUrl.isEmpty()) openUrlInBrowser(releaseUrl);
+                        })
+                        .setNegativeButton("Close", null)
+                        .show();
+                });
+            }
+        });
+    }
+
     private void openGameDetails(AppEntry entry) {
         if (entry == null || detailOverlay == null) return;
+        boolean alreadyOpen = detailOpen && detailOverlay.getVisibility() == View.VISIBLE;
         stopPreviewVideo();
         detailEntry = entry;
         detailOpen = true;
+        if (!alreadyOpen) {
+            detailFocusIdx = -1;
+        }
 
         detailTitleTv.setText(entry.title);
         refreshDetailFavButton();
+        refreshDetailScrapeButton();
+        refreshDetailScraperStatus();
+        if (detailFooterTv != null) {
+            detailFooterTv.setText(isPlayStationPad
+                ? "D-Pad: Select  " + BULLET + "  Cross: Confirm  " + BULLET + "  Select: Fav  " + BULLET + "  Circle: Close"
+                : "D-Pad: Select  " + BULLET + "  A: Confirm  " + BULLET + "  Select: Fav  " + BULLET + "  B: Close");
+        }
 
         GameMetadata meta = GameMetadata.load(entry.pkg);
         StringBuilder mb = new StringBuilder(entry.tag);
@@ -5762,17 +6308,36 @@ public class MainActivity extends Activity {
         }
         if (detailUpdateBtn != null) {
             if (extSt != null && extSt.checked && extSt.updateAvailable) {
-                detailUpdateBtn.setText("UPDATE " + extSt.latestVersion);
+                boolean extPlay = isPlayStoreManaged(extTracked);
+                detailUpdateBtn.setText(extPlay ? "PLAY STORE" : ("UPDATE " + extSt.latestVersion));
                 detailUpdateBtn.setBackground(roundBg(Color.parseColor("#FFB45309"), 6, COL_STEAM_HAIRLINE, 1));
+                detailUpdateBtn.setVisibility(View.VISIBLE);
+            } else if (entry.romPath == null && isPlayStoreManaged(entry.pkg)) {
+                detailUpdateBtn.setText("PLAY STORE");
+                detailUpdateBtn.setBackground(roundBg(Color.parseColor("#FF1B3A5C"), 6, COL_STEAM_HAIRLINE, 1));
                 detailUpdateBtn.setVisibility(View.VISIBLE);
             } else {
                 detailUpdateBtn.setVisibility(View.GONE);
             }
         }
 
-        detailDescTv.setText(!meta.description.isEmpty()
-            ? meta.description
-            : "No description cached yet. Tap Scrape Artwork or set up ScreenScraper / SteamGridDB to pull rich metadata, screenshots & preview trailers.");
+        if (!meta.description.isEmpty()) {
+            detailDescTv.setText(meta.description);
+        } else if (!attemptedOpenDescPkgs.contains(entry.pkg)) {
+            attemptedOpenDescPkgs.add(entry.pkg);
+            detailDescTv.setText("Fetching game description...");
+            final String descPkg = entry.pkg;
+            OpenMetadataScraper.fetchAndSaveAsync(this, entry.pkg, entry.title, entry.tag, false, (updated, freshMeta) -> {
+                if (!detailOpen || detailEntry == null || !descPkg.equals(detailEntry.pkg)) return;
+                if (updated && freshMeta != null && !freshMeta.description.isEmpty()) {
+                    openGameDetails(detailEntry);
+                } else {
+                    detailDescTv.setText("No description found automatically. Tap SCRAPE above to retry, or set up ScreenScraper below for retro ROMs.");
+                }
+            });
+        } else {
+            detailDescTv.setText("No description found automatically. Tap SCRAPE above to retry, or set up ScreenScraper below for retro ROMs.");
+        }
 
         // Cover art fallback chain: portraitGrid -> wideGrid -> logo (FIT_CENTER) -> heroBg -> app icon
         if (entry.media.portraitGrid != null) {
@@ -5812,10 +6377,15 @@ public class MainActivity extends Activity {
             detailShotIv.setVisibility(View.GONE);
         }
 
-        playSfx(sfxMenuOpenId, 0.48f, 1.0f);
-        detailOverlay.setAlpha(0f);
-        detailOverlay.setVisibility(View.VISIBLE);
-        detailOverlay.animate().alpha(1f).setDuration(160L).start();
+        renderDetailOptions();
+
+        if (!alreadyOpen) {
+            if (detailScroll != null) detailScroll.post(() -> detailScroll.scrollTo(0, 0));
+            playSfx(sfxMenuOpenId, 0.48f, 1.0f);
+            detailOverlay.setAlpha(0f);
+            detailOverlay.setVisibility(View.VISIBLE);
+            detailOverlay.animate().alpha(1f).setDuration(160L).start();
+        }
     }
 
     private void closeGameDetails() {
@@ -6081,9 +6651,11 @@ public class MainActivity extends Activity {
                 } else {
                     GameMetadata.clearLaunchSettings(this, entry.pkg);
                     Toast.makeText(this, "Reset to global defaults", Toast.LENGTH_SHORT).show();
+                    if (detailOpen) renderDetailOptions();
                     return;
                 }
                 GameMetadata.setLaunchSettings(this, entry.pkg, ls);
+                if (detailOpen) renderDetailOptions();
                 showLaunchSettingsDialog(entry);
             })
             .setNegativeButton("Done", null)
@@ -6127,6 +6699,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this,
                     ScreenScraperClient.isConfigured(this) ? "ScreenScraper saved!" : "ScreenScraper cleared",
                     Toast.LENGTH_SHORT).show();
+                if (detailOpen) refreshDetailScraperStatus();
             })
             .setNeutralButton("Open Sign-Up Page", (d, w) -> openUrlInBrowser("https://www.screenscraper.fr/"))
             .setNegativeButton("Cancel", null)
@@ -6256,7 +6829,11 @@ public class MainActivity extends Activity {
             .setView(wrapDialogInput(input))
             .setPositiveButton("Save & Check", (d, w) -> {
                 ExternalUpdateChecker.setCustomRepo(this, entry.pkg, input.getText().toString());
-                ExternalUpdateChecker.checkAllInstalledAsync(this, true, (chk, upd) -> refreshCurrentHeroMeta());
+                ExternalUpdateChecker.checkAllInstalledAsync(this, true, (chk, upd) -> {
+                    refreshCurrentHeroMeta();
+                    if (detailOpen) renderDetailOptions();
+                });
+                if (detailOpen) renderDetailOptions();
                 Toast.makeText(this, "Update source saved", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("Cancel", null)

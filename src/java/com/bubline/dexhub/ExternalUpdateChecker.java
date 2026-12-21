@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -18,6 +19,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -119,6 +121,178 @@ public class ExternalUpdateChecker {
 
     public interface Callback {
         void onComplete(int checkedCount, int updatesCount);
+    }
+
+    public static class ApkAsset {
+        public final String name;
+        public final String url;
+        public final long size;
+        public final int score;
+
+        public ApkAsset(String name, String url, long size, int score) {
+            this.name = name;
+            this.url = url;
+            this.size = size;
+            this.score = score;
+        }
+    }
+
+    public interface ApkLookupCallback {
+        void onResult(List<ApkAsset> assets, String fallbackReleaseUrl);
+    }
+
+    public static void clearCachedStatus(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        CACHE.remove(pkg);
+        if (ctx != null) {
+            try {
+                DeXAutoService.getPrefs(ctx).edit().remove(PREF_PREFIX + pkg).apply();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static TrackedApp getTrackedAppFor(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        String custom = (ctx != null) ? getCustomRepo(ctx, pkg) : "";
+        TrackedApp base = findTracked(pkg);
+        if (!custom.isEmpty()) {
+            String name = (base != null) ? base.displayName : pkg;
+            return TrackedApp.github(pkg, name, custom);
+        }
+        return base;
+    }
+
+    public static void resolveApkAssetsAsync(final Context ctx, final String pkg, final ApkLookupCallback cb) {
+        final Context appCtx = (ctx != null) ? ctx.getApplicationContext() : null;
+        Thread t = new Thread(() -> {
+            List<ApkAsset> out = new ArrayList<>();
+            String fallbackUrl = null;
+            try {
+                TrackedApp app = getTrackedAppFor(appCtx, pkg);
+                if (app != null) {
+                    fallbackUrl = app.releasePageUrl;
+                    String[] urlHolder = new String[] { fallbackUrl };
+                    List<ApkAsset> found = fetchApkAssetsFromApi(app.primaryUrl, app.primaryType, urlHolder);
+                    if (found.isEmpty() && app.fallbackApiUrl != null) {
+                        found = fetchApkAssetsFromApi(app.fallbackApiUrl, app.fallbackType, urlHolder);
+                    }
+                    out = found;
+                    fallbackUrl = urlHolder[0];
+                }
+            } catch (Throwable th) {
+                Log.w(TAG, "resolveApkAssetsAsync failed for " + pkg + ": " + th.getMessage());
+            }
+            final List<ApkAsset> fOut = out;
+            final String fUrl = fallbackUrl;
+            if (cb != null) {
+                UI.post(() -> cb.onResult(fOut, fUrl));
+            }
+        }, "ext-apk-resolve");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static List<ApkAsset> fetchApkAssetsFromApi(String apiUrl, int type, String[] fallbackUrlHolder) {
+        List<ApkAsset> all = new ArrayList<>();
+        String body = httpGet(apiUrl);
+        if (body == null || body.isEmpty()) return all;
+        try {
+            if (type == API_DOLPHIN_BETA) {
+                JSONObject o = new JSONObject(body);
+                JSONArray artifacts = o.optJSONArray("artifacts");
+                if (artifacts != null) {
+                    for (int i = 0; i < artifacts.length(); i++) {
+                        JSONObject a = artifacts.optJSONObject(i);
+                        if (a == null) continue;
+                        String sys = a.optString("system", "");
+                        String u = a.optString("url", "").trim();
+                        if (u.startsWith("https://") && ("Android".equalsIgnoreCase(sys)
+                            || u.toLowerCase(Locale.US).endsWith(".apk"))) {
+                            String name = u.substring(u.lastIndexOf('/') + 1);
+                            all.add(new ApkAsset(name, u, -1L, 50));
+                        }
+                    }
+                }
+                return all;
+            }
+
+            JSONObject rel = null;
+            if (type == API_RELEASE_ARRAY) {
+                JSONArray arr = new JSONArray(body);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String tag = o.optString("tag_name", o.optString("name", "")).trim();
+                    if (tag.isEmpty() || "latest".equalsIgnoreCase(tag) || "nightly".equalsIgnoreCase(tag)) {
+                        continue;
+                    }
+                    rel = o;
+                    break;
+                }
+            } else {
+                rel = new JSONObject(body);
+            }
+            if (rel == null) return all;
+
+            String html = rel.optString("html_url", "").trim();
+            if (!html.isEmpty()) fallbackUrlHolder[0] = html;
+
+            JSONArray assets = rel.optJSONArray("assets");
+            if (assets == null) return all;
+
+            boolean isArm64 = isArm64Device();
+            List<ApkAsset> preferred = new ArrayList<>();
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject a = assets.optJSONObject(i);
+                if (a == null) continue;
+                String name = a.optString("name", "").trim();
+                String low = name.toLowerCase(Locale.US);
+                if (!low.endsWith(".apk")) continue;
+                String u = a.optString("browser_download_url", "").trim();
+                if (!u.startsWith("https://")) continue;
+                long sz = a.optLong("size", -1L);
+                int sc = scoreApkAsset(low, isArm64);
+                ApkAsset item = new ApkAsset(name, u, sz, sc);
+                all.add(item);
+
+                boolean excluded = low.contains("x86_64") || low.contains("x86")
+                    || low.contains("debug") || low.contains("symbols")
+                    || (isArm64 && (low.contains("armeabi-v7a") || low.contains("armv7")));
+                if (!excluded) {
+                    preferred.add(item);
+                }
+            }
+            List<ApkAsset> chosen = preferred.isEmpty() ? all : preferred;
+            Collections.sort(chosen, (a, b) -> Integer.compare(b.score, a.score));
+            return chosen;
+        } catch (Throwable t) {
+            return all;
+        }
+    }
+
+    private static boolean isArm64Device() {
+        try {
+            if (Build.SUPPORTED_ABIS != null) {
+                for (String abi : Build.SUPPORTED_ABIS) {
+                    if ("arm64-v8a".equalsIgnoreCase(abi)) return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static int scoreApkAsset(String lowName, boolean isArm64) {
+        int score = 0;
+        if (isArm64 && (lowName.contains("arm64") || lowName.contains("aarch64"))) {
+            score += 30;
+        }
+        if (lowName.contains("universal") || lowName.contains("release") || lowName.contains("android")) {
+            score += 15;
+        }
+        if (lowName.contains("playstore")) {
+            score -= 10;
+        }
+        return score;
     }
 
     public static final TrackedApp[] REGISTRY = {

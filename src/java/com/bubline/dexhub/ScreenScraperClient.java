@@ -2,6 +2,8 @@ package com.bubline.dexhub;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -61,7 +63,101 @@ public class ScreenScraperClient {
         );
     }
 
+    public static final int STATUS_NOT_SET = 0;
+    public static final int STATUS_CHECKING = 1;
+    public static final int STATUS_OK = 2;
+    public static final int STATUS_AUTH_ERR = 3;
+    public static final int STATUS_OFFLINE = 4;
+
+    public interface VerifyCallback {
+        void onResult(int status);
+    }
+
+    private static volatile String lastVerifiedFingerprint = null;
+    private static volatile int cachedStatus = STATUS_NOT_SET;
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+
+    private static String fingerprint(Credentials c) {
+        if (c == null) return "";
+        return c.user + "|" + c.pass + "|" + c.devId + "|" + c.devPass;
+    }
+
+    public static int getCachedStatus(Context ctx) {
+        Credentials c = getCredentials(ctx);
+        if (!c.isConfigured()) return STATUS_NOT_SET;
+        if (fingerprint(c).equals(lastVerifiedFingerprint)) return cachedStatus;
+        return STATUS_CHECKING;
+    }
+
+    public static void invalidateStatus() {
+        lastVerifiedFingerprint = null;
+        cachedStatus = STATUS_NOT_SET;
+    }
+
+    public static void verifyCredentialsAsync(final Context ctx, final VerifyCallback cb) {
+        final Credentials creds = getCredentials(ctx);
+        final String fp = fingerprint(creds);
+        if (!creds.isConfigured()) {
+            lastVerifiedFingerprint = fp;
+            cachedStatus = STATUS_NOT_SET;
+            if (cb != null) UI.post(() -> cb.onResult(STATUS_NOT_SET));
+            return;
+        }
+        Thread t = new Thread(() -> {
+            int status = STATUS_OFFLINE;
+            HttpURLConnection conn = null;
+            try {
+                StringBuilder u = new StringBuilder("https://api.screenscraper.fr/api2/ssuserInfos.php?softname=DreamDeck&output=json");
+                if (!creds.devId.isEmpty() && !creds.devPass.isEmpty()) {
+                    u.append("&devid=").append(URLEncoder.encode(creds.devId, "UTF-8"));
+                    u.append("&devpassword=").append(URLEncoder.encode(creds.devPass, "UTF-8"));
+                }
+                if (!creds.user.isEmpty() && !creds.pass.isEmpty()) {
+                    u.append("&ssid=").append(URLEncoder.encode(creds.user, "UTF-8"));
+                    u.append("&sspassword=").append(URLEncoder.encode(creds.pass, "UTF-8"));
+                }
+                conn = (HttpURLConnection) new URL(u.toString()).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("User-Agent", "DreamDeck/6.2");
+                int code = conn.getResponseCode();
+                if (code == 401 || code == 403 || code == 430 || code == 431) {
+                    status = STATUS_AUTH_ERR;
+                } else if (code == 200) {
+                    InputStream is = conn.getInputStream();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int r;
+                    while ((r = is.read(buf)) != -1) bos.write(buf, 0, r);
+                    is.close();
+                    String body = bos.toString("UTF-8");
+                    if (body.contains("\"ssuser\"")) {
+                        status = STATUS_OK;
+                    } else {
+                        status = STATUS_AUTH_ERR;
+                    }
+                } else {
+                    status = STATUS_OFFLINE;
+                }
+            } catch (Throwable ignored) {
+                status = STATUS_OFFLINE;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            if (fp.equals(fingerprint(getCredentials(ctx)))) {
+                lastVerifiedFingerprint = fp;
+                cachedStatus = status;
+            }
+            final int fs = status;
+            if (cb != null) UI.post(() -> cb.onResult(fs));
+        }, "ss-verify");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public static void setCredentials(Context ctx, String user, String pass, String devId, String devPass) {
+        invalidateStatus();
         DeXAutoService.getPrefs(ctx).edit()
             .putString(KEY_USER, user != null ? user.trim() : "")
             .putString(KEY_PASS, pass != null ? pass.trim() : "")

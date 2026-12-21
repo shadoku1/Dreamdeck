@@ -143,13 +143,18 @@ public class AppUpdater {
     }
 
     public static void downloadAndInstall(Context ctx, ReleaseInfo info, ProgressCallback progress) throws Exception {
+        downloadAndInstallApk(ctx, ctx.getPackageName(), "DreamDeck", info.apkUrl, info.apkSize, progress);
+    }
+
+    public static void downloadAndInstallApk(Context ctx, String targetPkg, String displayName,
+                                             String apkUrl, long expectedSize, ProgressCallback progress) throws Exception {
         HttpURLConnection conn = null;
         PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
         int sessionId = -1;
         PackageInstaller.Session session = null;
 
         try {
-            URL url = new URL(info.apkUrl);
+            URL url = new URL(apkUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(true);
@@ -162,18 +167,20 @@ public class AppUpdater {
                 throw new IllegalStateException("APK download failed (HTTP " + code + ")");
             }
             long totalLen = conn.getContentLengthLong();
-            if (totalLen <= 0L) totalLen = info.apkSize;
+            if (totalLen <= 0L) totalLen = expectedSize;
 
             PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setAppPackageName(ctx.getPackageName());
+            if (targetPkg != null && !targetPkg.isEmpty()) {
+                params.setAppPackageName(targetPkg);
+            }
             if (totalLen > 0L) params.setSize(totalLen);
 
             sessionId = pi.createSession(params);
             session = pi.openSession(sessionId);
 
             InputStream is = conn.getInputStream();
-            OutputStream out = session.openWrite("dreamdeck_update.apk", 0L, totalLen > 0L ? totalLen : -1L);
+            OutputStream out = session.openWrite("update.apk", 0L, totalLen > 0L ? totalLen : -1L);
             try {
                 byte[] buf = new byte[32768];
                 long done = 0L;
@@ -195,13 +202,16 @@ public class AppUpdater {
             }
 
             Intent cbIntent = new Intent(ctx, UpdateInstallReceiver.class);
+            String label = (displayName != null && !displayName.isEmpty()) ? displayName : "App";
+            cbIntent.putExtra("app_name", label);
+            cbIntent.putExtra("target_pkg", targetPkg != null ? targetPkg : "");
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
             PendingIntent pending = PendingIntent.getBroadcast(ctx, sessionId, cbIntent, flags);
             session.commit(pending.getIntentSender());
             session.close();
             session = null;
-            Log.i(TAG, "Committed PackageInstaller session " + sessionId + " for " + info.tag);
+            Log.i(TAG, "Committed PackageInstaller session " + sessionId + " for " + label + " (" + targetPkg + ")");
         } catch (Exception e) {
             if (session != null) {
                 try { session.abandon(); } catch (Throwable ignored) {}

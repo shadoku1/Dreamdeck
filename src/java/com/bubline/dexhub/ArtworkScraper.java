@@ -134,15 +134,21 @@ public class ArtworkScraper {
         public final String pkg;
         public final String title;
         public final int ssSystemId;
+        public final String tag;
 
         public ScrapeTarget(String pkg, String title) {
-            this(pkg, title, 0);
+            this(pkg, title, 0, "");
         }
 
         public ScrapeTarget(String pkg, String title, int ssSystemId) {
+            this(pkg, title, ssSystemId, "");
+        }
+
+        public ScrapeTarget(String pkg, String title, int ssSystemId, String tag) {
             this.pkg = pkg;
             this.title = title;
             this.ssSystemId = ssSystemId;
+            this.tag = (tag != null) ? tag : "";
         }
     }
 
@@ -184,8 +190,99 @@ public class ArtworkScraper {
         return !getApiKey(ctx).isEmpty();
     }
 
+    public static final int STATUS_NOT_SET = 0;
+    public static final int STATUS_CHECKING = 1;
+    public static final int STATUS_OK = 2;
+    public static final int STATUS_AUTH_ERR = 3;
+    public static final int STATUS_OFFLINE = 4;
+
+    public interface KeyCheckCallback {
+        void onResult(int status);
+    }
+
+    private static volatile String lastVerifiedKey = null;
+    private static volatile int cachedKeyStatus = STATUS_NOT_SET;
+
+    public static int getCachedKeyStatus(Context ctx) {
+        String key = getApiKey(ctx);
+        if (key.isEmpty()) return STATUS_NOT_SET;
+        if (key.equals(lastVerifiedKey)) return cachedKeyStatus;
+        return STATUS_CHECKING;
+    }
+
+    public static void invalidateKeyStatus() {
+        lastVerifiedKey = null;
+        cachedKeyStatus = STATUS_NOT_SET;
+    }
+
+    public static void verifyApiKeyAsync(final Context ctx, final KeyCheckCallback cb) {
+        final String key = getApiKey(ctx);
+        if (key.isEmpty()) {
+            lastVerifiedKey = "";
+            cachedKeyStatus = STATUS_NOT_SET;
+            if (cb != null) UI.post(() -> cb.onResult(STATUS_NOT_SET));
+            return;
+        }
+        Thread t = new Thread(() -> {
+            int status = STATUS_OFFLINE;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL("https://www.steamgriddb.com/api/v2/search/autocomplete/mario").openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setRequestProperty("Authorization", "Bearer " + key);
+                conn.setRequestProperty("User-Agent", "DreamDeck/6.2");
+                int code = conn.getResponseCode();
+                if (code == 401 || code == 403) {
+                    status = STATUS_AUTH_ERR;
+                } else if (code == 200) {
+                    String body = readStreamText(conn.getInputStream());
+                    if (body != null && new JSONObject(body).optBoolean("success", false)) {
+                        status = STATUS_OK;
+                    } else {
+                        status = STATUS_AUTH_ERR;
+                    }
+                } else {
+                    status = STATUS_OFFLINE;
+                }
+            } catch (Throwable ignored) {
+                status = STATUS_OFFLINE;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            if (key.equals(getApiKey(ctx))) {
+                lastVerifiedKey = key;
+                cachedKeyStatus = status;
+            }
+            final int fs = status;
+            if (cb != null) UI.post(() -> cb.onResult(fs));
+        }, "sgdb-verify");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static String readStreamText(InputStream is) {
+        if (is == null) return null;
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     public static void setApiKey(Context ctx, String rawKey) {
         String key = (rawKey != null) ? rawKey.trim() : "";
+        invalidateKeyStatus();
         ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(PREF_SGDB_KEY, key).apply();
         try {
@@ -532,7 +629,7 @@ public class ArtworkScraper {
                     if (t == null || t.pkg == null || t.title == null) continue;
                     if (shouldSkipScrape(t.pkg)) continue;
                     MediaPaths existing = resolveMedia(t.pkg);
-                    boolean needsMeta = !GameMetadata.load(t.pkg).hasRichInfo();
+                    boolean needsMeta = GameMetadata.load(t.pkg).description.isEmpty();
                     if (!forceOverwrite && !existing.needsScrape() && !needsMeta) continue;
                     checked++;
 
@@ -556,6 +653,11 @@ public class ArtworkScraper {
                             boolean gotSteam = scrapeViaSteamStore(t.pkg, t.title, forceOverwrite, afterSgdb);
                             gotAny = gotAny || gotSteam;
                         }
+                    }
+                    // Engine 3: Free zero-key open metadata (Wikipedia + Play Store fallback) for missing descriptions
+                    if (forceOverwrite || GameMetadata.load(t.pkg).description.isEmpty()) {
+                        boolean gotOpen = OpenMetadataScraper.fetchAndSave(ctx, t.pkg, t.title, t.tag, forceOverwrite);
+                        gotAny = gotAny || gotOpen;
                     }
 
                     if (gotAny) {

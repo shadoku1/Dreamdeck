@@ -115,8 +115,10 @@ $genJava = @(Get-ChildItem -Recurse $gen -Filter '*.java' | ForEach-Object { $_.
 if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 
 Write-Output '4) d8...'
-$classFiles = @(Get-ChildItem -Recurse $classes -Filter '*.class' | ForEach-Object { $_.FullName })
-& (Join-Path $BuildToolsDir 'd8.bat') --lib $AndroidJar --min-api 31 --output $dexDir $classFiles
+$classesJar = Join-Path $build 'classes.jar'
+& (Join-Path $jdkBin 'jar.exe') cf $classesJar -C $classes .
+if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
+& (Join-Path $BuildToolsDir 'd8.bat') --lib $AndroidJar --min-api 31 --output $dexDir $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed ($LASTEXITCODE)" }
 
 Write-Output '5) Add classes.dex to APK...'

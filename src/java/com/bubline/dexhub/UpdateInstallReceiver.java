@@ -16,6 +16,9 @@ public class UpdateInstallReceiver extends BroadcastReceiver {
         if (intent == null) return;
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
         String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        String appName = intent.getStringExtra("app_name");
+        if (appName == null || appName.isEmpty()) appName = "DreamDeck";
+        String targetPkg = intent.getStringExtra("target_pkg");
 
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             @SuppressWarnings("deprecation")
@@ -26,16 +29,22 @@ public class UpdateInstallReceiver extends BroadcastReceiver {
                     ctx.startActivity(confirm);
                 } catch (Throwable t) {
                     Log.e(TAG, "Failed to launch install confirmation", t);
-                    Toast.makeText(ctx, "Update prompt failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, appName + " update prompt failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
                 }
             }
         } else if (status == PackageInstaller.STATUS_SUCCESS) {
-            Toast.makeText(ctx, "DreamDeck updated successfully!", Toast.LENGTH_LONG).show();
+            if (targetPkg != null && !targetPkg.isEmpty() && !targetPkg.equals(ctx.getPackageName())) {
+                ExternalUpdateChecker.clearCachedStatus(ctx, targetPkg);
+            }
+            Toast.makeText(ctx, appName + " updated successfully!", Toast.LENGTH_LONG).show();
+        } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT) {
+            Log.w(TAG, "Update signing conflict for " + appName + " (" + targetPkg + "): " + msg);
+            Toast.makeText(ctx, appName + " update blocked (signing key mismatch — try Play Store or reinstall)", Toast.LENGTH_LONG).show();
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
-            Log.i(TAG, "Update aborted by user");
+            Log.i(TAG, appName + " update aborted by user");
         } else {
-            Log.e(TAG, "Update install failed status=" + status + " msg=" + msg);
-            Toast.makeText(ctx, "Update failed" + (msg != null ? (": " + msg) : ""), Toast.LENGTH_LONG).show();
+            Log.e(TAG, appName + " update install failed status=" + status + " msg=" + msg);
+            Toast.makeText(ctx, appName + " update failed" + (msg != null ? (": " + msg) : ""), Toast.LENGTH_LONG).show();
         }
     }
 }
