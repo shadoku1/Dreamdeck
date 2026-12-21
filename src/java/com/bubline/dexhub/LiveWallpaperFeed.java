@@ -29,6 +29,7 @@ public class LiveWallpaperFeed {
 
     private static final long MIN_VALID_BYTES = 50_000L;
     private static final long MAX_1080_BYTES = 45_000_000L;
+    private static final long MAX_LOCAL_BYTES = 150_000_000L;
     private static final String ACTIVE_NAME = "active_wallpaper.mp4";
     private static final String TMP_NAME = "active_wallpaper.tmp";
 
@@ -217,6 +218,50 @@ public class LiveWallpaperFeed {
             purgeDir(new File(ctx.getFilesDir(), "wallpaper"), null);
         } catch (Throwable t) {
             Log.w(TAG, "clearCachedWallpaper failed: " + t);
+        }
+    }
+
+    public static File importLocalWallpaper(Context ctx, InputStream in) throws Exception {
+        if (in == null) throw new IllegalArgumentException("Missing input stream");
+        clearCachedWallpaper(ctx);
+        File dir = getCacheDir(ctx);
+        File tmp = new File(dir, TMP_NAME);
+        File dst = new File(dir, ACTIVE_NAME);
+        FileOutputStream fos = null;
+        try {
+            fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[32768];
+            long total = 0L;
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+                total += n;
+                if (total > MAX_LOCAL_BYTES) {
+                    throw new IllegalStateException("Video exceeds 150 MB limit");
+                }
+            }
+            fos.flush();
+            fos.close();
+            fos = null;
+            if (total < MIN_VALID_BYTES) {
+                tmp.delete();
+                throw new IllegalStateException("Selected file is too small or invalid");
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) {
+                throw new IllegalStateException("Could not save imported wallpaper");
+            }
+            purgeDir(new File(Environment.getExternalStorageDirectory(), "DreamDeck/wallpaper"), ACTIVE_NAME);
+            purgeDir(new File(ctx.getFilesDir(), "wallpaper"), ACTIVE_NAME);
+            return dst;
+        } catch (Exception e) {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            if (tmp.exists()) tmp.delete();
+            throw e;
+        } finally {
+            try { in.close(); } catch (Throwable ignored) {}
         }
     }
 

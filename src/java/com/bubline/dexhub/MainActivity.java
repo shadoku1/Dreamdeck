@@ -15,6 +15,7 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
@@ -26,6 +27,7 @@ import android.hardware.input.InputManager;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.SoundPool;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -78,6 +80,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.io.File;
+import java.io.InputStream;
+import java.util.LinkedHashSet;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -130,16 +136,25 @@ public class MainActivity extends Activity {
         final int tagColor;
         final int curatedOrder;
         final boolean isGame;
+        final String romPath;
+        final String emulatorPkg;
         ArtworkScraper.MediaPaths media;
 
         AppEntry(String pkg, String title, String tag, int tagColor, int curatedOrder,
                  boolean isGame, ArtworkScraper.MediaPaths media) {
+            this(pkg, title, tag, tagColor, curatedOrder, isGame, null, null, media);
+        }
+
+        AppEntry(String pkg, String title, String tag, int tagColor, int curatedOrder,
+                 boolean isGame, String romPath, String emulatorPkg, ArtworkScraper.MediaPaths media) {
             this.pkg = pkg;
             this.title = title;
             this.tag = tag;
             this.tagColor = tagColor;
             this.curatedOrder = curatedOrder;
             this.isGame = isGame;
+            this.romPath = romPath;
+            this.emulatorPkg = emulatorPkg;
             this.media = media;
         }
     }
@@ -256,12 +271,28 @@ public class MainActivity extends Activity {
     private TextView batPill;
     private TextView clockView;
     private TextView shelfHeaderView;
+    private TextView filterPill;
+    private TextView sortPill;
     private TextView shelfCountView;
     private LinearLayout heroLeft;
     private TextView heroTagView;
+    private ImageView heroLogoView;
     private TextView heroTitleView;
     private TextView heroSubView;
     private TextView playBtnView;
+
+    // v5.0 state
+    private static final int REQ_IMPORT_WP = 9001;
+    private static final String[] SORT_LABELS = { "RECENT", "MOST PLAYED", "A-Z" };
+    private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 3_600_000L;
+    private int currentAccentColor = COL_STEAM_BLUE;
+    private String lastHeroLogoKey = null;
+    private String availableUpdateTag = null;
+    private long lastSliderStepMs = 0L;
+    private boolean l2Held = false;
+    private boolean r2Held = false;
+    private final Map<String, Integer> accentCache = new ConcurrentHashMap<>();
+    private final List<String> availablePlatformTags = new ArrayList<>();
     private HorizontalScrollView carouselScroll;
     private LinearLayout carouselRow;
     private LinearLayout dotsRow;
@@ -459,6 +490,7 @@ public class MainActivity extends Activity {
         initSounds();
         detectController();
         buildUi();
+        applySavedBrightness();
         updateControllerGlyphs();
         hideSystemBars();
 
@@ -468,6 +500,7 @@ public class MainActivity extends Activity {
         }
 
         scanLibraryAsync();
+        ui.postDelayed(this::maybeCheckUpdatesQuietly, 4000L);
 
         if (isExternalDisplay()) {
             ui.postDelayed(() -> {
@@ -794,7 +827,14 @@ public class MainActivity extends Activity {
         if (r1Badge != null) r1Badge.setText(isPlayStationPad ? "R1" : "RB");
 
         if (footerMenuChip != null) {
-            footerMenuChip.setText(isPlayStationPad ? "[Triangle]  MENU" : "[Y]  MENU");
+            String base = isPlayStationPad ? "[Triangle]  MENU" : "[Y]  MENU";
+            if (availableUpdateTag != null && !availableUpdateTag.isEmpty()) {
+                footerMenuChip.setText(base + "  " + BULLET + "  UPDATE");
+                footerMenuChip.setBackground(roundBg(Color.parseColor("#FF1C2D42"), 4, COL_STEAM_BLUE, 1));
+            } else {
+                footerMenuChip.setText(base);
+                footerMenuChip.setBackground(roundBg(Color.parseColor("#FF1E2733"), 4, Color.parseColor("#FF334155"), 1));
+            }
         }
         if (footerHintsView != null) {
             if (isNarrow) {
@@ -805,19 +845,22 @@ public class MainActivity extends Activity {
                     ? "D-Pad: Browse  " + BULLET + "  Cross: Play  " + BULLET + "  Select: Fav  " + BULLET + "  Triangle: Menu"
                     : "D-Pad: Browse  " + BULLET + "  A: Play  " + BULLET + "  Select: Fav  " + BULLET + "  Y: Menu");
             } else {
+                String xHint = hasExternalDisplayConnected()
+                    ? (isPlayStationPad ? "Square: Audio" : "X: Audio")
+                    : (isPlayStationPad ? "Square: Filter" : "X: Filter");
                 footerHintsView.setText(isPlayStationPad
                     ? "D-Pad / Stick: Browse   " + BULLET + "   Cross: Play   " + BULLET
-                        + "   Square: Audio   " + BULLET + "   Select: Fav   " + BULLET
-                        + "   L1 / R1: Tabs   " + BULLET + "   Triangle: Quick Access"
+                        + "   " + xHint + "   " + BULLET + "   L2/R2: Jump   " + BULLET
+                        + "   L1 / R1: Tabs   " + BULLET + "   Triangle: Menu"
                     : "D-Pad / Stick: Browse   " + BULLET + "   A: Play   " + BULLET
-                        + "   X: Audio   " + BULLET + "   Select: Fav   " + BULLET
-                        + "   LB / RB: Tabs   " + BULLET + "   Y: Quick Access");
+                        + "   " + xHint + "   " + BULLET + "   LT/RT: Jump   " + BULLET
+                        + "   LB / RB: Tabs   " + BULLET + "   Y: Menu");
             }
         }
         if (drawerFooterView != null) {
             drawerFooterView.setText(isPlayStationPad
-                ? "Up/Down: Select   " + BULLET + "   Cross: Confirm   " + BULLET + "   Circle: Close"
-                : "Up/Down: Select   " + BULLET + "   A: Confirm   " + BULLET + "   B: Close");
+                ? "Up/Down: Select  " + BULLET + "  Left/Right: Adjust  " + BULLET + "  Cross: OK  " + BULLET + "  Circle: Back"
+                : "Up/Down: Select  " + BULLET + "  Left/Right: Adjust  " + BULLET + "  A: OK  " + BULLET + "  B: Back");
         }
     }
 
@@ -1062,9 +1105,10 @@ public class MainActivity extends Activity {
 
     private Drawable makeActiveTabBg() {
         GradientDrawable line = new GradientDrawable();
-        line.setColor(COL_STEAM_BLUE);
+        line.setColor(currentAccentColor);
         GradientDrawable fill = new GradientDrawable();
-        fill.setColor(Color.parseColor("#241A9FFF"));
+        int tintAlpha = Color.argb(36, Color.red(currentAccentColor), Color.green(currentAccentColor), Color.blue(currentAccentColor));
+        fill.setColor(tintAlpha);
         fill.setCornerRadius(dp(4));
         LayerDrawable ld = new LayerDrawable(new Drawable[] { fill, line });
         ld.setLayerGravity(1, Gravity.BOTTOM);
@@ -1115,6 +1159,7 @@ public class MainActivity extends Activity {
 
         // Layer 1.5: Seamless 60 FPS PS3 XMB Wave Noir (OpenGL ES 2.0)
         liveBackdrop = new LiveBackdropView(this);
+        liveBackdrop.setThemePreset(DeXAutoService.getXmbTheme(this));
         rootLayout.addView(liveBackdrop, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1281,6 +1326,21 @@ public class MainActivity extends Activity {
         shelfHeaderRow.addView(shelfHeaderView, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        filterPill = makeShelfChip("ALL");
+        filterPill.setVisibility(View.GONE);
+        filterPill.setOnClickListener(v -> cyclePlatformFilter());
+        LinearLayout.LayoutParams fpLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fpLp.rightMargin = dp(8);
+        shelfHeaderRow.addView(filterPill, fpLp);
+
+        sortPill = makeShelfChip(SORT_LABELS[Math.max(0, Math.min(2, DeXAutoService.getSortMode(this)))]);
+        sortPill.setOnClickListener(v -> cycleSortMode());
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.rightMargin = dp(10);
+        shelfHeaderRow.addView(sortPill, spLp);
+
         shelfCountView = new TextView(this);
         shelfCountView.setText("0 / 0");
         shelfCountView.setTextColor(Color.parseColor("#6B7480"));
@@ -1359,6 +1419,17 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tagLp.bottomMargin = dp(isCompact ? 4 : 8);
         heroLeft.addView(heroTagView, tagLp);
+
+        heroLogoView = new ImageView(this);
+        heroLogoView.setScaleType(ImageView.ScaleType.FIT_START);
+        heroLogoView.setAdjustViewBounds(true);
+        heroLogoView.setMaxHeight(dp(isCompact ? 46 : 72));
+        heroLogoView.setMaxWidth(dp(isCompact ? 260 : 420));
+        heroLogoView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(isCompact ? 44 : 68));
+        hlLp.bottomMargin = dp(2);
+        heroLeft.addView(heroLogoView, hlLp);
 
         heroTitleView = new TextView(this);
         heroTitleView.setText("DreamDeck");
@@ -1589,10 +1660,81 @@ public class MainActivity extends Activity {
         tabAppsView.setBackground(activeTab == TAB_ALL_APPS ? makeActiveTabBg() : null);
 
         if (shelfHeaderView != null) {
-            if (activeTab == TAB_GAMES) shelfHeaderView.setText("RECENT GAMES");
-            else if (activeTab == TAB_FAVORITES) shelfHeaderView.setText("FAVORITES");
-            else shelfHeaderView.setText("APPS");
+            if (activeTab == TAB_GAMES) {
+                int sm = DeXAutoService.getSortMode(this);
+                shelfHeaderView.setText(sm == 1 ? "MOST PLAYED GAMES" : (sm == 2 ? "ALL GAMES (A-Z)" : "RECENT GAMES"));
+            } else if (activeTab == TAB_FAVORITES) {
+                shelfHeaderView.setText("FAVORITES");
+            } else {
+                shelfHeaderView.setText("APPS");
+            }
         }
+        updateShelfChips();
+    }
+
+    private TextView makeShelfChip(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(COL_STEAM_ICE);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 8.5f : 10f);
+        tv.setLetterSpacing(0.08f);
+        tv.setPadding(dp(isCompact ? 7 : 9), dp(isCompact ? 2 : 3), dp(isCompact ? 7 : 9), dp(isCompact ? 2 : 3));
+        tv.setBackground(roundBg(Color.parseColor("#B8141E2B"), 4, COL_STEAM_HAIRLINE, 1));
+        tv.setFocusable(false);
+        tv.setFocusableInTouchMode(false);
+        tv.setDefaultFocusHighlightEnabled(false);
+        return tv;
+    }
+
+    private void updateShelfChips() {
+        if (sortPill != null) {
+            int sm = Math.max(0, Math.min(2, DeXAutoService.getSortMode(this)));
+            sortPill.setText("SORT: " + SORT_LABELS[sm]);
+            sortPill.setVisibility(activeTab == TAB_GAMES || activeTab == TAB_ALL_APPS ? View.VISIBLE : View.GONE);
+        }
+        if (filterPill != null) {
+            String f = DeXAutoService.getPlatformFilter(this);
+            boolean showFilter = (activeTab == TAB_GAMES) && availablePlatformTags.size() >= 2;
+            filterPill.setVisibility(showFilter ? View.VISIBLE : View.GONE);
+            if (showFilter) {
+                boolean active = (f != null && !f.isEmpty());
+                filterPill.setText(active ? ("FILTER: " + f) : "FILTER: ALL");
+                filterPill.setTextColor(active ? COL_TEXT : COL_STEAM_ICE);
+                filterPill.setBackground(roundBg(
+                    active ? currentAccentColor : Color.parseColor("#B8141E2B"),
+                    4, active ? currentAccentColor : COL_STEAM_HAIRLINE, 1));
+            }
+        }
+    }
+
+    private void cycleSortMode() {
+        int next = (DeXAutoService.getSortMode(this) + 1) % 3;
+        DeXAutoService.setSortMode(this, next);
+        selectedIndex = 0;
+        rebuildFilteredLists();
+        rebuildCarousel();
+        playSfx(sfxTabId, 0.45f, 1.04f);
+        Toast.makeText(this, "Sort: " + SORT_LABELS[next], Toast.LENGTH_SHORT).show();
+    }
+
+    private void cyclePlatformFilter() {
+        if (availablePlatformTags.isEmpty()) return;
+        String cur = DeXAutoService.getPlatformFilter(this);
+        String next;
+        if (cur == null || cur.isEmpty()) {
+            next = availablePlatformTags.get(0);
+        } else {
+            int idx = availablePlatformTags.indexOf(cur);
+            if (idx < 0 || idx >= availablePlatformTags.size() - 1) next = "";
+            else next = availablePlatformTags.get(idx + 1);
+        }
+        DeXAutoService.setPlatformFilter(this, next);
+        selectedIndex = 0;
+        rebuildFilteredLists();
+        rebuildCarousel();
+        playSfx(sfxTabId, 0.45f, 0.98f);
+        Toast.makeText(this, next.isEmpty() ? "Filter: ALL" : ("Filter: " + next), Toast.LENGTH_SHORT).show();
     }
 
     private void rebuildDots(int count) {
@@ -1623,7 +1765,7 @@ public class MainActivity extends Activity {
                 d.setLayoutParams(lp);
             }
             d.setBackground(roundBg(
-                sel ? COL_STEAM_BLUE : Color.parseColor("#FF364252"),
+                sel ? currentAccentColor : Color.parseColor("#FF364252"),
                 2, 0, 0));
         }
     }
@@ -1747,6 +1889,19 @@ public class MainActivity extends Activity {
         boolean hasKey = ArtworkScraper.hasApiKey(this);
         int hiddenCount = DeXAutoService.getHiddenApps(this).size();
         String verLabel = "v" + getAppVersionName();
+        boolean hasUpdate = (availableUpdateTag != null && !availableUpdateTag.isEmpty());
+        String updateBadge = hasUpdate ? ("NEW " + availableUpdateTag) : verLabel;
+        int xmbTheme = Math.max(0, Math.min(LiveBackdropView.THEME_NAMES.length - 1, DeXAutoService.getXmbTheme(this)));
+        boolean dynAccent = DeXAutoService.isDynamicAccent(this);
+        boolean heroLogos = DeXAutoService.isHeroLogosEnabled(this);
+        int brightPct = getBrightnessPct();
+        String brightBadge = (brightPct < 0) ? "< AUTO >" : ("< " + brightPct + "% >");
+        int volPct = getVolumePct();
+        String volBadge = "< " + volPct + "% >";
+        int sortMode = Math.max(0, Math.min(2, DeXAutoService.getSortMode(this)));
+        String pFilter = DeXAutoService.getPlatformFilter(this);
+        String filterBadge = (pFilter == null || pFilter.isEmpty()) ? "ALL" : pFilter;
+        int romFolderCount = DeXAutoService.getRomFolders(this).size();
 
         switch (menuScreen) {
             case MENU_ROOT:
@@ -1755,7 +1910,7 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("sub_display", "Display & Wallpaper", bgMode != 2, bgLabel, "STATIC"));
                 menuEntries.add(new MenuEntry("sub_audio", "Audio & Controls", audioMode == 1, "HDMI", "PHONE"));
                 menuEntries.add(new MenuEntry("sub_library", "Library & Artwork", false, gameEntries.size() + " GAMES", gameEntries.size() + " GAMES"));
-                menuEntries.add(new MenuEntry("sub_system", "System & Updates", true, verLabel, verLabel));
+                menuEntries.add(new MenuEntry("sub_system", "System & Updates", true, updateBadge, updateBadge));
                 menuEntries.add(new MenuEntry("android_settings", "Android Settings", false, "OPEN", "OPEN"));
                 if (isExternalDisplay()) {
                     menuEntries.add(new MenuEntry("exit_desktop", "Exit to Desktop", false, "EXIT", "EXIT"));
@@ -1766,12 +1921,20 @@ public class MainActivity extends Activity {
                 if (menuTitleView != null) menuTitleView.setText("SELECTED APP");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
                 menuEntries.add(new MenuEntry("fav", cur != null ? ("Favorite: " + cur.title) : "Pin Favorite", isFav, "PINNED", "PIN"));
-                if (cur != null) {
+                if (cur != null && cur.romPath == null) {
                     menuEntries.add(new MenuEntry("toggle_category",
                         cur.isGame ? "Move to Apps" : "Categorize as Game",
                         cur.isGame, "GAME", "APP"));
                 }
+                if (cur != null) {
+                    menuEntries.add(new MenuEntry("edit_title", "Edit Display Title", !DeXAutoService.getCustomTitle(this, cur.pkg).isEmpty(), "CUSTOM", "EDIT"));
+                    menuEntries.add(new MenuEntry("edit_tag", "Edit Platform Tag", !DeXAutoService.getCustomTag(this, cur.pkg).isEmpty(), cur.tag, cur.tag));
+                }
                 menuEntries.add(new MenuEntry("scrape_one", "Scrape Artwork", ArtworkScraper.isRunning(), "BUSY", "AUTO"));
+                if (cur != null && cur.romPath == null) {
+                    menuEntries.add(new MenuEntry("app_info", "App Info", false, "OPEN", "OPEN"));
+                    menuEntries.add(new MenuEntry("uninstall_app", "Uninstall App", false, "REMOVE", "REMOVE"));
+                }
                 menuEntries.add(new MenuEntry("hide_app", cur != null ? ("Hide: " + cur.title) : "Hide App", false, "HIDE", "HIDE"));
                 break;
 
@@ -1779,6 +1942,11 @@ public class MainActivity extends Activity {
                 if (menuTitleView != null) menuTitleView.setText("DISPLAY & WALLPAPER");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
                 menuEntries.add(new MenuEntry("live_wp", "Live Wallpapers", wpIsVideo, "VIDEO", "XMB"));
+                menuEntries.add(new MenuEntry("import_wp", "Import Local .mp4", false, "PICK", "PICK"));
+                menuEntries.add(new MenuEntry("xmb_theme", "XMB Wave Theme", xmbTheme != 0, LiveBackdropView.THEME_NAMES[xmbTheme].toUpperCase(Locale.US), "NOIR"));
+                menuEntries.add(new MenuEntry("dyn_accent", "Dynamic Accent", dynAccent, "ON", "OFF"));
+                menuEntries.add(new MenuEntry("hero_logos", "Hero Clear Logos", heroLogos, "ON", "OFF"));
+                menuEntries.add(new MenuEntry("bright_slider", "Screen Brightness", brightPct >= 0, brightBadge, brightBadge));
                 menuEntries.add(new MenuEntry("bg_mode", "Wallpaper Mode", bgMode != 2, bgLabel, "STATIC"));
                 menuEntries.add(new MenuEntry("disp_mode", "Display Mode", isFullscreenRequested, "FULL", "WIN"));
                 menuEntries.add(new MenuEntry("auto_hdmi", "Auto-Launch on HDMI", autoHdmi, "ON", "OFF"));
@@ -1789,6 +1957,7 @@ public class MainActivity extends Activity {
             case MENU_AUDIO:
                 if (menuTitleView != null) menuTitleView.setText("AUDIO & CONTROLS");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
+                menuEntries.add(new MenuEntry("vol_slider", "Media Volume", volPct > 0, volBadge, volBadge));
                 menuEntries.add(new MenuEntry("audio_out", "Audio Output", audioMode == 1, "HDMI", "PHONE"));
                 menuEntries.add(new MenuEntry("ui_sfx", "UI Sounds", uiSfx, "ON", "MUTED"));
                 menuEntries.add(new MenuEntry("glyph_mode", "Controller Glyphs", glyphMode != 0, glyphLabel, glyphLabel));
@@ -1797,6 +1966,9 @@ public class MainActivity extends Activity {
             case MENU_LIBRARY:
                 if (menuTitleView != null) menuTitleView.setText("LIBRARY & ARTWORK");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
+                menuEntries.add(new MenuEntry("sort_mode", "Sort Order", sortMode != 0, SORT_LABELS[sortMode], SORT_LABELS[0]));
+                menuEntries.add(new MenuEntry("platform_filter", "Platform Filter", !filterBadge.equals("ALL"), filterBadge, "ALL"));
+                menuEntries.add(new MenuEntry("rom_folders", "Dolphin ROM Folders", romFolderCount > 0, romFolderCount + " DIR", "AUTO"));
                 menuEntries.add(new MenuEntry("scrape_all", "Scrape Missing Artwork", ArtworkScraper.isRunning(), "BUSY", "AUTO"));
                 menuEntries.add(new MenuEntry("sgdb_key", "SteamGridDB Key", hasKey, "SET", "NONE"));
                 menuEntries.add(new MenuEntry("unhide_all", "Unhide All Apps (" + hiddenCount + ")", hiddenCount > 0, "RESTORE", "NONE"));
@@ -1806,7 +1978,9 @@ public class MainActivity extends Activity {
             case MENU_SYSTEM:
                 if (menuTitleView != null) menuTitleView.setText("SYSTEM & UPDATES");
                 menuEntries.add(new MenuEntry("back", "< Back to Menu", false, "BACK", "BACK"));
-                menuEntries.add(new MenuEntry("check_update", "Check for Updates", true, verLabel, verLabel));
+                menuEntries.add(new MenuEntry("check_update", "Check for Updates", hasUpdate, updateBadge, updateBadge));
+                menuEntries.add(new MenuEntry("export_backup", "Export Backup", false, "SAVE", "SAVE"));
+                menuEntries.add(new MenuEntry("restore_backup", "Restore Backup", BackupManager.inspectBackup(this).exists, "LOAD", "NONE"));
                 menuEntries.add(new MenuEntry("restart_app", "Restart DreamDeck", false, "RELOAD", "RELOAD"));
                 menuEntries.add(new MenuEntry("android_settings", "Android Settings", false, "OPEN", "OPEN"));
                 break;
@@ -2034,6 +2208,98 @@ public class MainActivity extends Activity {
                 updateMenuVisuals();
                 break;
             }
+            case "edit_title": {
+                closeQuickMenu();
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) showEditTitleDialog(cur);
+                break;
+            }
+            case "edit_tag": {
+                closeQuickMenu();
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) showEditTagDialog(cur);
+                break;
+            }
+            case "app_info": {
+                closeQuickMenu(false);
+                AppEntry cur = getSelectedEntry();
+                if (cur != null && cur.romPath == null) openAppInfo(cur.pkg);
+                break;
+            }
+            case "uninstall_app": {
+                closeQuickMenu(false);
+                AppEntry cur = getSelectedEntry();
+                if (cur != null && cur.romPath == null) uninstallApp(cur.pkg);
+                break;
+            }
+            case "import_wp":
+                closeQuickMenu(false);
+                openLocalWallpaperPicker();
+                break;
+            case "xmb_theme": {
+                int next = (DeXAutoService.getXmbTheme(this) + 1) % LiveBackdropView.THEME_NAMES.length;
+                DeXAutoService.setXmbTheme(this, next);
+                if (liveBackdrop != null) {
+                    liveBackdrop.setThemePreset(next);
+                    if (next == LiveBackdropView.THEME_AUTO) {
+                        liveBackdrop.setAccentColor(currentAccentColor);
+                    }
+                }
+                Toast.makeText(this, "XMB Wave Theme: " + LiveBackdropView.THEME_NAMES[next], Toast.LENGTH_SHORT).show();
+                updateMenuVisuals();
+                break;
+            }
+            case "dyn_accent": {
+                boolean next = !DeXAutoService.isDynamicAccent(this);
+                DeXAutoService.setDynamicAccent(this, next);
+                if (!next) {
+                    applyAccentColor(COL_STEAM_BLUE);
+                } else {
+                    AppEntry cur = getSelectedEntry();
+                    if (cur != null) updateDynamicAccentFor(cur);
+                }
+                Toast.makeText(this, next ? "Dynamic Accent: ON" : "Dynamic Accent: OFF", Toast.LENGTH_SHORT).show();
+                updateMenuVisuals();
+                break;
+            }
+            case "hero_logos": {
+                boolean next = !DeXAutoService.isHeroLogosEnabled(this);
+                DeXAutoService.setHeroLogosEnabled(this, next);
+                lastHeroLogoKey = null;
+                AppEntry cur = getSelectedEntry();
+                if (cur != null) updateHeroLogo(cur);
+                Toast.makeText(this, next ? "Hero Clear Logos: ON" : "Hero Clear Logos: OFF", Toast.LENGTH_SHORT).show();
+                updateMenuVisuals();
+                break;
+            }
+            case "bright_slider":
+                stepBrightness(1);
+                updateMenuVisuals();
+                break;
+            case "vol_slider":
+                stepVolume(1);
+                updateMenuVisuals();
+                break;
+            case "sort_mode":
+                cycleSortMode();
+                updateMenuVisuals();
+                break;
+            case "platform_filter":
+                cyclePlatformFilter();
+                updateMenuVisuals();
+                break;
+            case "rom_folders":
+                closeQuickMenu();
+                showRomFoldersDialog();
+                break;
+            case "export_backup":
+                exportBackupAction();
+                updateMenuVisuals();
+                break;
+            case "restore_backup":
+                closeQuickMenu();
+                showRestoreBackupDialog();
+                break;
             case "live_wp":
                 closeQuickMenu(false);
                 openWallpaperPicker();
@@ -2155,6 +2421,292 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             Toast.makeText(this, "Restart failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    // --- v5.0 Controls, Overrides, ROM Folders, Backup & Import ---
+
+    private int getVolumePct() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return 0;
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            return Math.round(cur * 100f / max);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private void stepVolume(int dir) {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int step = Math.max(1, Math.round(max * 0.05f));
+            int next = Math.max(0, Math.min(max, cur + dir * step));
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
+            playSfx(sfxScrollId, 0.35f, dir > 0 ? 1.05f : 0.94f);
+        } catch (Throwable ignored) {}
+    }
+
+    private int getBrightnessPct() {
+        return DeXAutoService.getSavedBrightness(this);
+    }
+
+    private void stepBrightness(int dir) {
+        int cur = DeXAutoService.getSavedBrightness(this);
+        int next;
+        if (cur < 0) {
+            next = dir > 0 ? 55 : 45;
+        } else {
+            next = cur + dir * 5;
+            if (next < 10) next = -1; // Drop below 10% back to AUTO
+            else if (next > 100) next = 100;
+        }
+        DeXAutoService.setSavedBrightness(this, next);
+        applySavedBrightness();
+        playSfx(sfxScrollId, 0.35f, dir > 0 ? 1.05f : 0.94f);
+    }
+
+    private void applySavedBrightness() {
+        try {
+            int pct = DeXAutoService.getSavedBrightness(this);
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = (pct < 0)
+                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.05f, Math.min(1.0f, pct / 100f));
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {}
+    }
+
+    private void maybeCheckUpdatesQuietly() {
+        final String curVer = getAppVersionName();
+        long now = System.currentTimeMillis();
+        long last = DeXAutoService.getLastUpdateCheckMs(this);
+        if (now - last < UPDATE_CHECK_INTERVAL_MS) {
+            String cached = DeXAutoService.getCachedUpdateTag(this);
+            if (cached != null && !cached.isEmpty() && AppUpdater.isNewerVersion(cached, curVer)) {
+                availableUpdateTag = cached;
+                updateControllerGlyphs();
+            } else {
+                availableUpdateTag = null;
+            }
+            return;
+        }
+        pool.execute(() -> {
+            try {
+                AppUpdater.ReleaseInfo info = AppUpdater.fetchLatestRelease();
+                DeXAutoService.setLastUpdateCheckMs(MainActivity.this, System.currentTimeMillis());
+                final boolean newer = AppUpdater.isNewerVersion(info.version, curVer);
+                DeXAutoService.setCachedUpdateTag(MainActivity.this, newer ? info.tag : "");
+                ui.post(() -> {
+                    availableUpdateTag = newer ? info.tag : null;
+                    updateControllerGlyphs();
+                    if (menuOpen) updateMenuVisuals();
+                });
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void openAppInfo(String pkg) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Cannot open App Info", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void uninstallApp(String pkg) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            needsResortOnResume = true;
+        } catch (Throwable t) {
+            Toast.makeText(this, "Cannot uninstall " + pkg, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showEditTitleDialog(final AppEntry entry) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Blank resets to default");
+        input.setTextColor(COL_TEXT);
+        input.setHintTextColor(COL_MUTED);
+        input.setText(DeXAutoService.getCustomTitle(this, entry.pkg));
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(8), dp(18), 0);
+        wrap.addView(input);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Edit Display Title")
+            .setMessage("Customize label for " + entry.title + ". Leave blank to reset.")
+            .setView(wrap)
+            .setPositiveButton("Save", (d, w) -> {
+                DeXAutoService.setCustomTitle(this, entry.pkg, input.getText().toString());
+                scanLibraryAsync();
+                Toast.makeText(this, "Title updated", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showEditTagDialog(final AppEntry entry) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("e.g. DOLPHIN, PEANUTS NATIVE, RECOMP");
+        input.setTextColor(COL_TEXT);
+        input.setHintTextColor(COL_MUTED);
+        input.setText(DeXAutoService.getCustomTag(this, entry.pkg));
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(8), dp(18), 0);
+        wrap.addView(input);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Edit Platform Tag")
+            .setMessage("Current badge: " + entry.tag + ". Leave blank to reset.")
+            .setView(wrap)
+            .setPositiveButton("Save", (d, w) -> {
+                DeXAutoService.setCustomTag(this, entry.pkg, input.getText().toString());
+                scanLibraryAsync();
+                Toast.makeText(this, "Tag updated", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showRomFoldersDialog() {
+        Set<String> custom = DeXAutoService.getRomFolders(this);
+        final String[] presets = {
+            "/sdcard/ROMs/Wii", "/sdcard/ROMs/GC", "/sdcard/ROMs/GameCube",
+            "/sdcard/ROMs/Dolphin", "/sdcard/Download"
+        };
+        StringBuilder sb = new StringBuilder("Auto-scanned default paths:\n/sdcard/ROMs/Wii, /GC, /GameCube, /Dolphin\n\nCustom folders:\n");
+        if (custom.isEmpty()) sb.append("(none added yet)");
+        else {
+            for (String p : custom) sb.append(BULLET).append(" ").append(p).append("\n");
+        }
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("/sdcard/Path/To/ROMs");
+        input.setTextColor(COL_TEXT);
+        input.setHintTextColor(COL_MUTED);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(8), dp(18), 0);
+        wrap.addView(input);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Dolphin ROM Folders")
+            .setMessage(sb.toString())
+            .setView(wrap)
+            .setPositiveButton("Add Folder", (d, w) -> {
+                String path = input.getText().toString().trim();
+                if (!path.isEmpty()) {
+                    DeXAutoService.addRomFolder(this, path);
+                    Toast.makeText(this, "Added ROM folder: " + path, Toast.LENGTH_SHORT).show();
+                    scanLibraryAsync();
+                }
+            })
+            .setNegativeButton("Close", null);
+        if (!custom.isEmpty()) {
+            b.setNeutralButton("Clear Custom", (d, w) -> {
+                DeXAutoService.clearRomFolders(this);
+                Toast.makeText(this, "Cleared custom ROM folders", Toast.LENGTH_SHORT).show();
+                scanLibraryAsync();
+            });
+        }
+        b.show();
+    }
+
+    private void exportBackupAction() {
+        try {
+            String msg = BackupManager.exportBackup(this);
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Backup failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showRestoreBackupDialog() {
+        BackupManager.BackupInfo info = BackupManager.inspectBackup(this);
+        if (!info.exists) {
+            Toast.makeText(this, "No backup found at " + info.path, Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Restore Backup")
+            .setMessage("Found " + info.entryCount + " saved settings from " + info.exportedAt + " at:\n" + info.path + "\n\nRestore now?")
+            .setPositiveButton("Restore", (d, w) -> {
+                try {
+                    int n = BackupManager.importBackup(this);
+                    Toast.makeText(this, "Restored " + n + " settings!", Toast.LENGTH_SHORT).show();
+                    applySavedBrightness();
+                    if (liveBackdrop != null) liveBackdrop.setThemePreset(DeXAutoService.getXmbTheme(this));
+                    applyBackdropMode();
+                    detectController();
+                    updateControllerGlyphs();
+                    scanLibraryAsync();
+                } catch (Throwable t) {
+                    Toast.makeText(this, "Restore failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void openLocalWallpaperPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/mp4");
+            startActivityForResult(intent, REQ_IMPORT_WP);
+        } catch (Throwable t) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.setType("video/*");
+                startActivityForResult(fallback, REQ_IMPORT_WP);
+            } catch (Throwable t2) {
+                Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT_WP && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            Toast.makeText(this, "Importing local video wallpaper...", Toast.LENGTH_SHORT).show();
+            pool.execute(() -> {
+                try {
+                    InputStream is = getContentResolver().openInputStream(uri);
+                    LiveWallpaperFeed.importLocalWallpaper(MainActivity.this, is);
+                    DeXAutoService.setWallpaperType(MainActivity.this, "video");
+                    DeXAutoService.setWallpaperId(MainActivity.this, "local_import");
+                    DeXAutoService.setWallpaperTitle(MainActivity.this, "Custom Video Loop");
+                    DeXAutoService.setBackdropMode(MainActivity.this, 0);
+                    ui.post(() -> {
+                        Toast.makeText(MainActivity.this, "Wallpaper imported — restarting...", Toast.LENGTH_SHORT).show();
+                        restartLauncher();
+                    });
+                } catch (final Throwable t) {
+                    ui.post(() -> Toast.makeText(MainActivity.this,
+                        "Import failed: " + t.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        }
+    }
+
+    private int tagColorFor(String tag, int fallback) {
+        if (tag == null) return fallback;
+        String u = tag.toUpperCase(Locale.US);
+        if (u.contains("DOLPHIN") || u.contains("WII") || u.contains("GC")) return Color.parseColor("#38BDF8");
+        if (u.contains("PEANUTS")) return Color.parseColor("#34D399");
+        if (u.contains("RECOMP")) return Color.parseColor("#FBBF24");
+        if (u.contains("ANDROID")) return Color.parseColor("#4ADE80");
+        if (u.contains("EMULATOR")) return Color.parseColor("#60A5FA");
+        return fallback;
     }
 
     private void checkForUpdatesAsync() {
@@ -2445,8 +2997,13 @@ public class MainActivity extends Activity {
                 CuratedDef def = CURATED_GAMES[i];
                 if (manualApps.contains(def.pkg)) continue;
                 if (pm.getLaunchIntentForPackage(def.pkg) == null) continue;
-                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(def.pkg);
-                games.add(new AppEntry(def.pkg, def.title, def.tag, def.tagColor, i, true, media));
+                String cTitle = DeXAutoService.getCustomTitle(this, def.pkg);
+                String cTag = DeXAutoService.getCustomTag(this, def.pkg);
+                String fTitle = !cTitle.isEmpty() ? cTitle : def.title;
+                String fTag = !cTag.isEmpty() ? cTag : def.tag;
+                int fTagCol = !cTag.isEmpty() ? tagColorFor(fTag, def.tagColor) : def.tagColor;
+                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(def.pkg, true);
+                games.add(new AppEntry(def.pkg, fTitle, fTag, fTagCol, i, true, media));
                 seenGames.add(def.pkg);
             }
 
@@ -2466,12 +3023,35 @@ public class MainActivity extends Activity {
                 String tag = pkg.startsWith("com.bubline.") ? "PEANUTS NATIVE"
                     : (forcedGame ? "GAME" : "ANDROID GAME");
                 int tagCol = pkg.startsWith("com.bubline.") ? COL_STEAM_BLUE : COL_GREEN;
-                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pkg);
+                String cTitle = DeXAutoService.getCustomTitle(this, pkg);
+                String cTag = DeXAutoService.getCustomTag(this, pkg);
+                if (!cTitle.isEmpty()) label = cTitle;
+                if (!cTag.isEmpty()) {
+                    tag = cTag;
+                    tagCol = tagColorFor(tag, tagCol);
+                }
+                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pkg, true);
                 extraGames.add(new AppEntry(pkg, label, tag, tagCol, 1000, true, media));
                 seenGames.add(pkg);
             }
             Collections.sort(extraGames, (a, b) -> a.title.compareToIgnoreCase(b.title));
             games.addAll(extraGames);
+
+            // Direct Dolphin ROM entries (no wrapper APKs needed)
+            List<RomScanner.RomEntry> roms = RomScanner.scanDolphinRoms(this);
+            for (RomScanner.RomEntry rom : roms) {
+                if (seenGames.contains(rom.id)) continue;
+                String rTitle = rom.title;
+                String rTag = rom.tag;
+                String cTitle = DeXAutoService.getCustomTitle(this, rom.id);
+                String cTag = DeXAutoService.getCustomTag(this, rom.id);
+                if (!cTitle.isEmpty()) rTitle = cTitle;
+                if (!cTag.isEmpty()) rTag = cTag;
+                int rCol = tagColorFor(rTag, Color.parseColor("#38BDF8"));
+                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(rom.id, false);
+                games.add(new AppEntry(rom.id, rTitle, rTag, rCol, 1500, true, rom.romPath, rom.emulatorPkg, media));
+                seenGames.add(rom.id);
+            }
 
             List<AppEntry> all = new ArrayList<>();
             for (Map.Entry<String, ResolveInfo> e : byPkg.entrySet()) {
@@ -2480,11 +3060,19 @@ public class MainActivity extends Activity {
                 String label = safeLabel(pm, e.getValue(), pkg);
                 if (pkg.equals("dev.nxnative.android.peanuts")) label = "Peanuts Native";
                 else if (pkg.equals("org.dolphinemu.dolphinemu")) label = "Dolphin Emulator";
-                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pkg);
+                // Skip WaveLauncher stretched icon dumps for non-game apps; custom art in BubLauncher still works
+                ArtworkScraper.MediaPaths media = ArtworkScraper.resolveMedia(pkg, false);
                 boolean isEmu = isEmulatorOrEngine(pkg);
                 String tag = pkg.equals("dev.nxnative.android.peanuts") ? "RECOMP ENGINE"
                     : (isEmu ? "EMULATOR" : "APP");
                 int tagCol = isEmu ? Color.parseColor("#60A5FA") : Color.parseColor("#64748B");
+                String cTitle = DeXAutoService.getCustomTitle(this, pkg);
+                String cTag = DeXAutoService.getCustomTag(this, pkg);
+                if (!cTitle.isEmpty()) label = cTitle;
+                if (!cTag.isEmpty()) {
+                    tag = cTag;
+                    tagCol = tagColorFor(tag, tagCol);
+                }
                 all.add(new AppEntry(pkg, label, tag, tagCol, 2000, false, media));
             }
             Collections.sort(all, (a, b) -> a.title.compareToIgnoreCase(b.title));
@@ -2509,32 +3097,58 @@ public class MainActivity extends Activity {
     private void rebuildFilteredLists() {
         Set<String> hidden = DeXAutoService.getHiddenApps(this);
         Set<String> favs = DeXAutoService.getFavorites(this);
+        int sortMode = DeXAutoService.getSortMode(this);
+
+        TreeSet<String> tagSet = new TreeSet<>();
+        List<AppEntry> visibleGames = new ArrayList<>();
+        for (AppEntry e : rawGames) {
+            if (!hidden.contains(e.pkg)) {
+                visibleGames.add(e);
+                if (e.tag != null && !e.tag.isEmpty()) tagSet.add(e.tag);
+            }
+        }
+        availablePlatformTags.clear();
+        availablePlatformTags.addAll(tagSet);
+
+        String filter = DeXAutoService.getPlatformFilter(this);
+        if (filter != null && !filter.isEmpty() && !availablePlatformTags.contains(filter)) {
+            filter = "";
+            DeXAutoService.setPlatformFilter(this, "");
+        }
 
         gameEntries.clear();
-        for (AppEntry e : rawGames) {
-            if (!hidden.contains(e.pkg)) gameEntries.add(e);
+        for (AppEntry e : visibleGames) {
+            if (filter == null || filter.isEmpty() || filter.equals(e.tag)) {
+                gameEntries.add(e);
+            }
         }
-        sortGamesByRecency(gameEntries);
+        if (gameEntries.isEmpty() && !visibleGames.isEmpty()) {
+            DeXAutoService.setPlatformFilter(this, "");
+            gameEntries.addAll(visibleGames);
+        }
+        sortEntries(gameEntries, sortMode);
 
         allAppEntries.clear();
         for (AppEntry e : rawAllApps) {
             if (!hidden.contains(e.pkg)) allAppEntries.add(e);
         }
+        if (sortMode == 2) {
+            Collections.sort(allAppEntries, (a, b) -> a.title.compareToIgnoreCase(b.title));
+        } else if (sortMode == 1) {
+            sortEntries(allAppEntries, 1);
+        } else {
+            Collections.sort(allAppEntries, (a, b) -> a.title.compareToIgnoreCase(b.title));
+        }
 
         favoriteEntries.clear();
         Set<String> seenFav = new HashSet<>();
-        for (AppEntry e : gameEntries) {
+        for (AppEntry e : visibleGames) {
             if (favs.contains(e.pkg) && seenFav.add(e.pkg)) favoriteEntries.add(e);
         }
         for (AppEntry e : allAppEntries) {
             if (favs.contains(e.pkg) && seenFav.add(e.pkg)) favoriteEntries.add(e);
         }
-        Collections.sort(favoriteEntries, (a, b) -> {
-            long la = DeXAutoService.getLastPlayedMs(MainActivity.this, a.pkg);
-            long lb = DeXAutoService.getLastPlayedMs(MainActivity.this, b.pkg);
-            if (la != lb) return Long.compare(lb, la);
-            return a.title.compareToIgnoreCase(b.title);
-        });
+        sortEntries(favoriteEntries, sortMode);
         if (activeTab == TAB_FAVORITES && !hasFavorites()) {
             activeTab = TAB_GAMES;
             selectedIndex = 0;
@@ -2542,10 +3156,22 @@ public class MainActivity extends Activity {
         updateTabVisuals();
     }
 
-    private void sortGamesByRecency(List<AppEntry> list) {
+    private void sortEntries(List<AppEntry> list, final int sortMode) {
         Collections.sort(list, new Comparator<AppEntry>() {
             @Override
             public int compare(AppEntry a, AppEntry b) {
+                if (sortMode == 2) {
+                    return a.title.compareToIgnoreCase(b.title);
+                }
+                if (sortMode == 1) {
+                    long ta = DeXAutoService.getTotalPlayMs(MainActivity.this, a.pkg);
+                    long tb = DeXAutoService.getTotalPlayMs(MainActivity.this, b.pkg);
+                    if (ta != tb) return Long.compare(tb, ta);
+                    int ca = DeXAutoService.getPlayCount(MainActivity.this, a.pkg);
+                    int cb = DeXAutoService.getPlayCount(MainActivity.this, b.pkg);
+                    if (ca != cb) return Integer.compare(cb, ca);
+                    return a.title.compareToIgnoreCase(b.title);
+                }
                 long la = DeXAutoService.getLastPlayedMs(MainActivity.this, a.pkg);
                 long lb = DeXAutoService.getLastPlayedMs(MainActivity.this, b.pkg);
                 if (la > 0L && lb > 0L) return Long.compare(lb, la);
@@ -2687,7 +3313,8 @@ public class MainActivity extends Activity {
         }
         emptyHintView.setVisibility(View.GONE);
 
-        int ch = dp(cardHDp);
+        // Balanced 4:5 console glass card proportions on APPS tab (instead of skinny 2:3 game posters)
+        int ch = dp(activeTab == TAB_ALL_APPS ? Math.round(cardHDp * 0.82f) : cardHDp);
         int gap = dp(cardGapDp);
         int rad = dp(CARD_RADIUS_DP);
 
@@ -2741,14 +3368,42 @@ public class MainActivity extends Activity {
                 GradientDrawable.Orientation.TL_BR,
                 new int[] { Color.parseColor("#18243C"), Color.parseColor("#0D1524") }
             ));
+
+            // Soft centered radial spotlight behind the icon badge
+            View iconGlow = new View(this);
+            iconGlow.setTag("icon_glow");
+            int glowSz = dp(isCompact ? 110 : 180);
+            FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(glowSz, glowSz);
+            glp.gravity = Gravity.CENTER;
+            glp.bottomMargin = dp(isCompact ? 10 : 16);
+            fallbackBox.addView(iconGlow, glp);
+
+            // Crisp uniform squircle glass frame around launcher icons
+            final int badgeRad = dp(isCompact ? 14 : 20);
+            int badgeSz = dp(isCompact ? 62 : 98);
+            FrameLayout iconFrame = new FrameLayout(this);
+            iconFrame.setTag("icon_frame");
+            iconFrame.setBackground(roundBg(Color.parseColor("#2AFFFFFF"), isCompact ? 14 : 20, Color.parseColor("#38FFFFFF"), 1));
+            iconFrame.setElevation(dp(8));
+            iconFrame.setClipToOutline(true);
+            iconFrame.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), badgeRad);
+                }
+            });
             ImageView iconIv = new ImageView(this);
             iconIv.setTag("icon");
             iconIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int iconSz = dp(isCompact ? 50 : 84);
-            FrameLayout.LayoutParams icoLp = new FrameLayout.LayoutParams(iconSz, iconSz);
+            int icoPad = dp(isCompact ? 7 : 10);
+            iconIv.setPadding(icoPad, icoPad, icoPad, icoPad);
+            iconFrame.addView(iconIv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            FrameLayout.LayoutParams icoLp = new FrameLayout.LayoutParams(badgeSz, badgeSz);
             icoLp.gravity = Gravity.CENTER;
-            icoLp.bottomMargin = dp(isCompact ? 10 : 18);
-            fallbackBox.addView(iconIv, icoLp);
+            icoLp.bottomMargin = dp(isCompact ? 10 : 16);
+            fallbackBox.addView(iconFrame, icoLp);
 
             TextView fbTitle = new TextView(this);
             fbTitle.setText(entry.title);
@@ -2758,10 +3413,10 @@ public class MainActivity extends Activity {
             fbTitle.setGravity(Gravity.CENTER);
             fbTitle.setMaxLines(2);
             fbTitle.setEllipsize(TextUtils.TruncateAt.END);
-            fbTitle.setPadding(dp(8), dp(14), dp(8), dp(10));
+            fbTitle.setPadding(dp(8), dp(16), dp(8), dp(10));
             fbTitle.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { Color.TRANSPARENT, Color.parseColor("#DD060A12") }
+                new int[] { Color.TRANSPARENT, Color.parseColor("#E6060A12") }
             ));
             FrameLayout.LayoutParams fbtLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2800,7 +3455,7 @@ public class MainActivity extends Activity {
 
             card.setOnClickListener(v -> {
                 if (selectedIndex == idx) {
-                    launchPackage(entry.pkg, (activeTab == TAB_GAMES) || entry.isGame);
+                    launchEntry(entry, (activeTab == TAB_GAMES) || entry.isGame);
                 } else {
                     int dir = (idx > selectedIndex) ? 1 : -1;
                     selectedIndex = idx;
@@ -2911,10 +3566,37 @@ public class MainActivity extends Activity {
             } else {
                 try {
                     final Drawable icon = getPackageManager().getApplicationIcon(entry.pkg);
+                    final int brandCol;
+                    Integer cachedBrand = accentCache.get("icon:" + entry.pkg);
+                    if (cachedBrand != null) {
+                        brandCol = cachedBrand;
+                    } else {
+                        Bitmap tiny = drawableToSmallBitmap(icon, 48);
+                        brandCol = (tiny != null) ? extractAccentColor(tiny) : COL_STEAM_BLUE;
+                        if (tiny != null) tiny.recycle();
+                        accentCache.put("icon:" + entry.pkg, brandCol);
+                    }
+                    final int topBg = blendColor(Color.parseColor("#0B1018"), brandCol, 0.34f);
+                    final int botBg = blendColor(Color.parseColor("#090D14"), brandCol, 0.14f);
+                    final View iconGlow = fallbackBox.findViewWithTag("icon_glow");
                     ui.post(() -> {
                         if (needsReloadOnStart) return;
                         shadeV.setVisibility(View.GONE);
                         logoIv.setVisibility(View.GONE);
+                        fallbackBox.setBackground(new GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            new int[] { topBg, botBg }
+                        ));
+                        if (iconGlow != null) {
+                            GradientDrawable radial = new GradientDrawable();
+                            radial.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+                            radial.setGradientRadius(dp(isCompact ? 55 : 90));
+                            radial.setColors(new int[] {
+                                Color.argb(95, Color.red(brandCol), Color.green(brandCol), Color.blue(brandCol)),
+                                Color.TRANSPARENT
+                            });
+                            iconGlow.setBackground(radial);
+                        }
                         iconIv.setImageDrawable(icon);
                         fallbackBox.setVisibility(View.VISIBLE);
                     });
@@ -2995,8 +3677,11 @@ public class MainActivity extends Activity {
 
         // Directional slide-fade on hero detail block
         heroTagView.setText(cur.tag);
+        heroTagView.setTextColor(cur.tagColor);
         heroTitleView.setText(cur.title);
         heroSubView.setText(formatGameMeta(cur.pkg));
+        updateHeroLogo(cur);
+        updateDynamicAccentFor(cur);
         if (smooth && !fast && dir != 0 && heroLeft != null) {
             heroLeft.animate().cancel();
             heroLeft.setTranslationX(dir * dp(20));
@@ -3058,13 +3743,169 @@ public class MainActivity extends Activity {
             final Bitmap bmp = decodeSampled(path, 1280, 720, false);
             if (bmp != null) {
                 bgCache.put(path, bmp);
+                if (DeXAutoService.isDynamicAccent(MainActivity.this)) {
+                    int c = extractAccentColor(bmp);
+                    accentCache.put("art:" + entry.pkg, c);
+                }
                 ui.post(() -> {
                     if (!needsReloadOnStart && path.equals(lastBgKey)) {
                         crossFadeBg(bmp, dir);
+                        if (DeXAutoService.isDynamicAccent(MainActivity.this)) {
+                            Integer ac = accentCache.get("art:" + entry.pkg);
+                            if (ac != null) applyAccentColor(ac);
+                        }
                     }
                 });
             }
         });
+    }
+
+    private void updateHeroLogo(final AppEntry entry) {
+        if (heroLogoView == null || heroTitleView == null) return;
+        if (!DeXAutoService.isHeroLogosEnabled(this) || entry.media.logo == null) {
+            lastHeroLogoKey = null;
+            heroLogoView.setVisibility(View.GONE);
+            heroTitleView.setVisibility(View.VISIBLE);
+            return;
+        }
+        final String path = entry.media.logo;
+        if (path.equals(lastHeroLogoKey) && heroLogoView.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        lastHeroLogoKey = path;
+        String lk = "herologo:" + path;
+        Bitmap cached = coverCache.get(lk);
+        if (cached != null) {
+            heroLogoView.setImageBitmap(cached);
+            heroLogoView.setVisibility(View.VISIBLE);
+            heroTitleView.setVisibility(View.GONE);
+            return;
+        }
+        heroLogoView.setVisibility(View.GONE);
+        heroTitleView.setVisibility(View.VISIBLE);
+        pool.execute(() -> {
+            final Bitmap bmp = decodeSampled(path, 640, 180, true);
+            if (bmp != null) {
+                coverCache.put(lk, bmp);
+                ui.post(() -> {
+                    if (!needsReloadOnStart && path.equals(lastHeroLogoKey) && DeXAutoService.isHeroLogosEnabled(MainActivity.this)) {
+                        heroLogoView.setImageBitmap(bmp);
+                        heroLogoView.setVisibility(View.VISIBLE);
+                        heroTitleView.setVisibility(View.GONE);
+                    }
+                });
+            }
+        });
+    }
+
+    private void updateDynamicAccentFor(final AppEntry entry) {
+        if (!DeXAutoService.isDynamicAccent(this)) {
+            applyAccentColor(COL_STEAM_BLUE);
+            return;
+        }
+        Integer ac = accentCache.get("art:" + entry.pkg);
+        if (ac == null) ac = accentCache.get("icon:" + entry.pkg);
+        if (ac != null) {
+            applyAccentColor(ac);
+            return;
+        }
+        final String artPath = (entry.media.portraitGrid != null) ? entry.media.portraitGrid
+            : ((entry.media.wideGrid != null) ? entry.media.wideGrid : entry.media.heroBg);
+        if (artPath != null) {
+            pool.execute(() -> {
+                Bitmap b = decodeSampled(artPath, 160, 160, false);
+                if (b != null) {
+                    final int col = extractAccentColor(b);
+                    b.recycle();
+                    accentCache.put("art:" + entry.pkg, col);
+                    ui.post(() -> {
+                        AppEntry cur = getSelectedEntry();
+                        if (cur != null && cur.pkg.equals(entry.pkg) && DeXAutoService.isDynamicAccent(MainActivity.this)) {
+                            applyAccentColor(col);
+                        }
+                    });
+                }
+            });
+        } else {
+            applyAccentColor(entry.tagColor != 0 ? entry.tagColor : COL_STEAM_BLUE);
+        }
+    }
+
+    private void applyAccentColor(int color) {
+        currentAccentColor = color;
+        if (ambientGlowOrb != null) {
+            ambientGlowOrb.setBackground(makeGlowOrb(color));
+        }
+        if (topAccentBar != null) {
+            int fade = Color.argb(0, Color.red(color), Color.green(color), Color.blue(color));
+            topAccentBar.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] { fade, color, fade }
+            ));
+        }
+        if (liveBackdrop != null) {
+            liveBackdrop.setAccentColor(color);
+        }
+        updateTabVisuals();
+        updateDots();
+    }
+
+    private Bitmap drawableToSmallBitmap(Drawable d, int size) {
+        if (d == null) return null;
+        try {
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            d.setBounds(0, 0, size, size);
+            d.draw(c);
+            return bmp;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private int extractAccentColor(Bitmap bmp) {
+        if (bmp == null) return COL_STEAM_BLUE;
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w <= 0 || h <= 0) return COL_STEAM_BLUE;
+            float[] hsv = new float[3];
+            float bestScore = -1f;
+            int bestCol = COL_STEAM_BLUE;
+            int grid = 12;
+            for (int gy = 0; gy < grid; gy++) {
+                int y = Math.min(h - 1, (gy * h) / grid + h / (grid * 2));
+                for (int gx = 0; gx < grid; gx++) {
+                    int x = Math.min(w - 1, (gx * w) / grid + w / (grid * 2));
+                    int p = bmp.getPixel(x, y);
+                    if (Color.alpha(p) < 128) continue;
+                    Color.colorToHSV(p, hsv);
+                    float sat = hsv[1];
+                    float val = hsv[2];
+                    if (sat < 0.22f || val < 0.20f || val > 0.96f) continue;
+                    float score = sat * val * (1f - Math.abs(val - 0.65f) * 0.5f);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestCol = p;
+                    }
+                }
+            }
+            if (bestScore < 0f) return COL_STEAM_BLUE;
+            Color.colorToHSV(bestCol, hsv);
+            hsv[1] = Math.max(0.45f, Math.min(0.85f, hsv[1]));
+            hsv[2] = Math.max(0.68f, Math.min(0.95f, hsv[2]));
+            return Color.HSVToColor(hsv);
+        } catch (Throwable t) {
+            return COL_STEAM_BLUE;
+        }
+    }
+
+    private int blendColor(int c1, int c2, float ratio) {
+        float inv = 1f - ratio;
+        int r = Math.round(Color.red(c1) * inv + Color.red(c2) * ratio);
+        int g = Math.round(Color.green(c1) * inv + Color.green(c2) * ratio);
+        int b = Math.round(Color.blue(c1) * inv + Color.blue(c2) * ratio);
+        return Color.rgb(r, g, b);
     }
 
     private void crossFadeBg(Bitmap bmp, int dir) {
@@ -3123,8 +3964,33 @@ public class MainActivity extends Activity {
     private void launchSelected() {
         AppEntry e = getSelectedEntry();
         if (e != null) {
-            launchPackage(e.pkg, (activeTab == TAB_GAMES) || e.isGame);
+            launchEntry(e, (activeTab == TAB_GAMES) || e.isGame);
         }
+    }
+
+    private void launchEntry(AppEntry e, boolean autoFullscreen) {
+        if (e == null) return;
+        if (e.romPath != null && e.emulatorPkg != null) {
+            try {
+                Intent intent = RomScanner.buildDolphinLaunchIntent(e.romPath);
+                playSfx(sfxLaunchId, 0.68f, 1.0f);
+                DeXAutoService.recordGameLaunched(this, e.pkg);
+                needsResortOnResume = true;
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                Display d = getDisplay();
+                if (d != null) {
+                    opts.setLaunchDisplayId(d.getDisplayId());
+                    if (autoFullscreen && d.getDisplayId() != Display.DEFAULT_DISPLAY) {
+                        DeXAutoService.armGameFullscreen(e.emulatorPkg, d.getDisplayId());
+                    }
+                }
+                startActivity(intent, opts.toBundle());
+            } catch (Throwable t) {
+                Toast.makeText(this, "Dolphin launch error: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        launchPackage(e.pkg, autoFullscreen);
     }
 
     private void launchPackage(String pkg, boolean autoFullscreen) {
@@ -3227,6 +4093,22 @@ public class MainActivity extends Activity {
         titleCol.addView(wpStatusView);
         hdr.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView importBtn = new TextView(this);
+        importBtn.setText("IMPORT .MP4");
+        importBtn.setTextColor(COL_STEAM_ICE);
+        importBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        importBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 11.5f);
+        importBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        importBtn.setBackground(roundBg(Color.parseColor("#FF182434"), 4, COL_STEAM_BLUE, 1));
+        importBtn.setFocusable(false);
+        importBtn.setFocusableInTouchMode(false);
+        importBtn.setDefaultFocusHighlightEnabled(false);
+        importBtn.setOnClickListener(v -> openLocalWallpaperPicker());
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ibLp.rightMargin = dp(8);
+        hdr.addView(importBtn, ibLp);
+
         TextView closeBtn = new TextView(this);
         closeBtn.setText("CLOSE");
         closeBtn.setTextColor(COL_TEXT);
@@ -3234,6 +4116,9 @@ public class MainActivity extends Activity {
         closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 11.5f);
         closeBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
         closeBtn.setBackground(roundBg(Color.parseColor("#FF1F2A38"), 4, COL_STEAM_HAIRLINE, 1));
+        closeBtn.setFocusable(false);
+        closeBtn.setFocusableInTouchMode(false);
+        closeBtn.setDefaultFocusHighlightEnabled(false);
         closeBtn.setOnClickListener(v -> closeWallpaperPicker());
         hdr.addView(closeBtn);
 
@@ -3730,6 +4615,52 @@ public class MainActivity extends Activity {
         rebuildCarousel();
     }
 
+    private void fastJump(int dir) {
+        List<AppEntry> list = activeList();
+        int n = list.size();
+        if (n <= 1) return;
+        int sortMode = DeXAutoService.getSortMode(this);
+        int target;
+        if (sortMode == 2 || activeTab == TAB_ALL_APPS) {
+            char curCh = list.get(selectedIndex).title.isEmpty() ? ' '
+                : Character.toUpperCase(list.get(selectedIndex).title.charAt(0));
+            target = selectedIndex;
+            int step = dir > 0 ? 1 : -1;
+            for (int i = 1; i <= n; i++) {
+                int idx = (selectedIndex + step * i + n) % n;
+                char ch = list.get(idx).title.isEmpty() ? ' '
+                    : Character.toUpperCase(list.get(idx).title.charAt(0));
+                if (ch != curCh) {
+                    target = idx;
+                    break;
+                }
+            }
+            if (target == selectedIndex) {
+                target = (selectedIndex + dir * 5 + n) % n;
+            }
+        } else {
+            target = (selectedIndex + dir * 5 + n) % n;
+        }
+        selectedIndex = target;
+        playSfx(sfxTabId, 0.44f, dir > 0 ? 1.06f : 0.94f);
+        updateSelection(true, true, dir, false);
+    }
+
+    private void adjustFocusedMenuSlider(int dir) {
+        if (menuIndex < 0 || menuIndex >= menuEntries.size()) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastSliderStepMs < 110L) return;
+        lastSliderStepMs = now;
+        String id = menuEntries.get(menuIndex).id;
+        if ("vol_slider".equals(id)) {
+            stepVolume(dir);
+            updateMenuVisuals();
+        } else if ("bright_slider".equals(id)) {
+            stepBrightness(dir);
+            updateMenuVisuals();
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int kc = event.getKeyCode();
@@ -3792,6 +4723,8 @@ public class MainActivity extends Activity {
             if (menuOpen) {
                 if (kc == KeyEvent.KEYCODE_DPAD_UP) { stepMenu(-1); return true; }
                 if (kc == KeyEvent.KEYCODE_DPAD_DOWN) { stepMenu(1); return true; }
+                if (kc == KeyEvent.KEYCODE_DPAD_LEFT) { adjustFocusedMenuSlider(-1); return true; }
+                if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) { adjustFocusedMenuSlider(1); return true; }
                 if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) {
                     if (event.getRepeatCount() == 0) executeMenuItem(menuIndex);
                     return true;
@@ -3816,12 +4749,23 @@ public class MainActivity extends Activity {
                 if (event.getRepeatCount() == 0) switchTab(1);
                 return true;
             }
+            if (kc == KeyEvent.KEYCODE_BUTTON_L2) {
+                if (event.getRepeatCount() == 0) fastJump(-1);
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_BUTTON_R2) {
+                if (event.getRepeatCount() == 0) fastJump(1);
+                return true;
+            }
             if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) {
                 if (event.getRepeatCount() == 0) launchSelected();
                 return true;
             }
             if (kc == KeyEvent.KEYCODE_BUTTON_X) {
-                if (event.getRepeatCount() == 0 && hasExternalDisplayConnected()) toggleAudioOutput();
+                if (event.getRepeatCount() == 0) {
+                    if (hasExternalDisplayConnected()) toggleAudioOutput();
+                    else if (activeTab == TAB_GAMES) cyclePlatformFilter();
+                }
                 return true;
             }
             if (kc == KeyEvent.KEYCODE_BUTTON_SELECT) {
@@ -3858,7 +4802,26 @@ public class MainActivity extends Activity {
             if (menuOpen) {
                 if (hy < -0.50f || ly < -0.50f) { stepMenu(-1); return true; }
                 if (hy > 0.50f || ly > 0.50f) { stepMenu(1); return true; }
+                if (hx < -0.50f || lx < -0.50f) { adjustFocusedMenuSlider(-1); return true; }
+                if (hx > 0.50f || lx > 0.50f) { adjustFocusedMenuSlider(1); return true; }
                 return true;
+            }
+
+            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
+            if (lt > 0.55f && !l2Held) {
+                l2Held = true;
+                fastJump(-1);
+                return true;
+            } else if (lt < 0.25f) {
+                l2Held = false;
+            }
+            if (rt > 0.55f && !r2Held) {
+                r2Held = true;
+                fastJump(1);
+                return true;
+            } else if (rt < 0.25f) {
+                r2Held = false;
             }
 
             int newDir = 0;

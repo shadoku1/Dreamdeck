@@ -282,6 +282,136 @@ public class DeXAutoService extends AccessibilityService {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    static SharedPreferences getPrefs(Context ctx) {
+        return prefs(ctx);
+    }
+
+    // --- v5.0 Preferences Helpers ---
+    private static final String KEY_SORT_MODE = "sort_mode"; // 0=RECENT, 1=MOST_PLAYED, 2=AZ
+    private static final String KEY_PLATFORM_FILTER = "platform_filter";
+    private static final String KEY_XMB_THEME = "xmb_theme"; // 0..5
+    private static final String KEY_DYNAMIC_ACCENT = "dynamic_accent";
+    private static final String KEY_HERO_LOGOS = "hero_logos";
+    private static final String KEY_SAVED_BRIGHTNESS = "saved_brightness"; // -1=AUTO, 10..100
+    private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
+    private static final String KEY_CACHED_UPDATE_TAG = "cached_update_tag";
+    private static final String KEY_ROM_FOLDERS = "rom_folders";
+
+    public static String getCustomTitle(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        return prefs(ctx).getString("custom_title_" + pkg, "");
+    }
+
+    public static void setCustomTitle(Context ctx, String pkg, String title) {
+        if (pkg == null || pkg.isEmpty()) return;
+        String clean = (title != null) ? title.trim() : "";
+        SharedPreferences.Editor ed = prefs(ctx).edit();
+        if (clean.isEmpty()) ed.remove("custom_title_" + pkg);
+        else ed.putString("custom_title_" + pkg, clean);
+        ed.apply();
+    }
+
+    public static String getCustomTag(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        return prefs(ctx).getString("custom_tag_" + pkg, "");
+    }
+
+    public static void setCustomTag(Context ctx, String pkg, String tag) {
+        if (pkg == null || pkg.isEmpty()) return;
+        String clean = (tag != null) ? tag.trim().toUpperCase(Locale.US) : "";
+        SharedPreferences.Editor ed = prefs(ctx).edit();
+        if (clean.isEmpty()) ed.remove("custom_tag_" + pkg);
+        else ed.putString("custom_tag_" + pkg, clean);
+        ed.apply();
+    }
+
+    public static int getSortMode(Context ctx) {
+        return prefs(ctx).getInt(KEY_SORT_MODE, 0);
+    }
+
+    public static void setSortMode(Context ctx, int mode) {
+        prefs(ctx).edit().putInt(KEY_SORT_MODE, mode).apply();
+    }
+
+    public static String getPlatformFilter(Context ctx) {
+        return prefs(ctx).getString(KEY_PLATFORM_FILTER, "");
+    }
+
+    public static void setPlatformFilter(Context ctx, String filter) {
+        prefs(ctx).edit().putString(KEY_PLATFORM_FILTER, filter != null ? filter : "").apply();
+    }
+
+    public static int getXmbTheme(Context ctx) {
+        return prefs(ctx).getInt(KEY_XMB_THEME, 0);
+    }
+
+    public static void setXmbTheme(Context ctx, int theme) {
+        prefs(ctx).edit().putInt(KEY_XMB_THEME, theme).apply();
+    }
+
+    public static boolean isDynamicAccent(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_DYNAMIC_ACCENT, true);
+    }
+
+    public static void setDynamicAccent(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_DYNAMIC_ACCENT, enabled).apply();
+    }
+
+    public static boolean isHeroLogosEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_HERO_LOGOS, true);
+    }
+
+    public static void setHeroLogosEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_HERO_LOGOS, enabled).apply();
+    }
+
+    public static int getSavedBrightness(Context ctx) {
+        return prefs(ctx).getInt(KEY_SAVED_BRIGHTNESS, -1);
+    }
+
+    public static void setSavedBrightness(Context ctx, int pct) {
+        prefs(ctx).edit().putInt(KEY_SAVED_BRIGHTNESS, pct).apply();
+    }
+
+    public static long getLastUpdateCheckMs(Context ctx) {
+        return prefs(ctx).getLong(KEY_LAST_UPDATE_CHECK_MS, 0L);
+    }
+
+    public static void setLastUpdateCheckMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong(KEY_LAST_UPDATE_CHECK_MS, ms).apply();
+    }
+
+    public static String getCachedUpdateTag(Context ctx) {
+        return prefs(ctx).getString(KEY_CACHED_UPDATE_TAG, "");
+    }
+
+    public static void setCachedUpdateTag(Context ctx, String tag) {
+        prefs(ctx).edit().putString(KEY_CACHED_UPDATE_TAG, tag != null ? tag : "").apply();
+    }
+
+    public static Set<String> getRomFolders(Context ctx) {
+        Set<String> stored = prefs(ctx).getStringSet(KEY_ROM_FOLDERS, null);
+        return (stored != null) ? new HashSet<String>(stored) : new HashSet<String>();
+    }
+
+    public static void addRomFolder(Context ctx, String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        Set<String> folders = getRomFolders(ctx);
+        folders.add(path.trim());
+        prefs(ctx).edit().putStringSet(KEY_ROM_FOLDERS, folders).apply();
+    }
+
+    public static void removeRomFolder(Context ctx, String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        Set<String> folders = getRomFolders(ctx);
+        folders.remove(path.trim());
+        prefs(ctx).edit().putStringSet(KEY_ROM_FOLDERS, folders).apply();
+    }
+
+    public static void clearRomFolders(Context ctx) {
+        prefs(ctx).edit().remove(KEY_ROM_FOLDERS).apply();
+    }
+
     public static void armSelfFullscreen(int displayId) {
         watchedDisplayId = displayId;
         selfWatchUntilMs = SystemClock.uptimeMillis() + 10_000L;

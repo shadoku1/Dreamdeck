@@ -46,6 +46,7 @@ public class ArtworkScraper {
     private static boolean shouldSkipScrape(String pkg) {
         if (pkg == null) return true;
         String low = pkg.toLowerCase(Locale.US);
+        if (low.startsWith("rom_")) return false;
         if (low.equals("dev.nxnative.android.peanuts") || low.equals("org.dolphinemu.dolphinemu")) {
             return true;
         }
@@ -152,6 +153,10 @@ public class ArtworkScraper {
     }
 
     public static MediaPaths resolveMedia(String pkg) {
+        return resolveMedia(pkg, true);
+    }
+
+    public static MediaPaths resolveMedia(String pkg, boolean allowWaveFallback) {
         String portrait = null;
         String wide = null;
         String logo = null;
@@ -175,8 +180,8 @@ public class ArtworkScraper {
             }
         } catch (Throwable ignored) {}
 
-        // 2) Fill missing slots from Wave Launcher's local media
-        try {
+        // 2) Fill missing slots from Wave Launcher's local media (games only when allowWaveFallback is true)
+        if (allowWaveFallback) try {
             File waveDir = new File(WAVE_MEDIA_ROOT, pkg);
             if (waveDir.exists() && waveDir.isDirectory()) {
                 File[] files = waveDir.listFiles();

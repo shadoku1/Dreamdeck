@@ -7,13 +7,14 @@ A lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher
 ## Features
 
 - **Dual-mode Home + DeX launcher:** Runs seamlessly as your primary Android Phone Home screen (`MainActivity`) and as an isolated Samsung DeX external-monitor experience (`DeXActivity`) with responsive layouts for DeX (`1920×1080`), phone landscape (USB-C telescopic controllers), and phone portrait.
-- **Clean `GAMES` / `FAVORITES` / `APPS` separation:** Games live exclusively in `GAMES`, emulators and non-game apps live in `APPS` (zero overlap), and `FAVORITES` merges pinned items from both. Manually move any app or game between `GAMES` and `APPS` right from **MENU → Selected App**. Includes recently played auto-sorting, hero `LAST PLAYED` card, and play-time tracking.
-- **Organized Quick Access Submenus:** Grouped cleanly into **Selected App**, **Display & Wallpaper**, **Audio & Controls**, **Library & Artwork**, and **System & Updates** with smooth controller back-navigation (`B`/`Circle`).
-- **Looping live video wallpapers (offline single-file cache):**
+- **Clean `GAMES` / `FAVORITES` / `APPS` separation + Console Glass App Tiles:** Games live exclusively in `GAMES`, emulators and non-game apps live in `APPS` (zero overlap), and the `FAVORITES` tab appears dynamically once at least one item is pinned. App tiles use balanced `4:5` brand-tinted glass cards with uniform squircle launcher icon frames (no stretched icon dumps). Includes custom display title & platform tag editing, **Direct Dolphin ROM launching** (auto-scans `/sdcard/ROMs/{Wii,GC,GameCube,Dolphin}` + custom folders via `AutoStartFile`), `Sort` toggle (`RECENT` / `MOST PLAYED` / `A–Z`), `Platform Filter` pill, recently played auto-sorting, hero `LAST PLAYED` card, and play-time tracking.
+- **Organized Quick Access Submenus + SteamOS Quick Sliders:** Grouped cleanly into **Selected App** (favorite, Game/App toggle, Edit Title/Tag, Scrape Art, App Info, Uninstall, Hide), **Display & Wallpaper** (Live Wallpapers, Import Local `.mp4`, XMB Wave Theme, Dynamic Accent, Hero Clear Logos, **Screen Brightness slider**, Wallpaper Mode, Display/DeX settings), **Audio & Controls** (**Media Volume slider**, Audio Output, UI Sounds, Controller Glyphs), **Library & Artwork** (Sort Order, Platform Filter, Dolphin ROM Folders, Scraper, Unhide, Refresh), and **System & Updates** (quiet daily update check + `NEW` badge, JSON **Export/Restore Backup** to `/sdcard/DreamDeck/backup.json`).
+- **Looping live video wallpapers (offline single-file cache + local `.mp4` import):**
   - Opens on a curated, SFW **`Featured`** tab (16 hand-verified abstract, space, nature, synthwave, and game-world loops) plus 8 clean scenic/gaming categories (`Abstract`, `Space`, `Nature`, `Landscape`, `Synthwave`, `Zelda`, `Minecraft`, `Hollow Knight`) with strict SFW token filtering to keep out NSFW/character art.
-  - Selecting a wallpaper downloads the 1080p MP4 (with 540p fallback) to `/sdcard/DreamDeck/wallpaper/active_wallpaper.mp4`, purges any previous cached file across external and internal storage, and restarts the launcher cleanly so **only one video wallpaper is ever cached** and plays **100% offline**.
+  - Supports **importing any local `.mp4`** from device storage directly into the offline single-file cache (`/sdcard/DreamDeck/wallpaper/active_wallpaper.mp4`), purging previous cached files across external and internal storage.
   - Hardware-decoded via muted `MediaPlayer` + `TextureView` (`CENTER_CROP`) and fully released when backgrounded so zero decoder slots are held during gameplay.
-- **Built-in OpenGL ES 2.0 PS3 XMB Wave Noir shader:** Four sweeping 3D silk-cloth ribbons with finite-difference normals, Fresnel fold glow, and floating bokeh sparkles—runs completely offline with instant switching from the wallpaper picker.
+- **Built-in OpenGL ES 2.0 PS3 XMB Wave Noir shader + Color Themes:** Four sweeping 3D silk-cloth ribbons with finite-difference normals, Fresnel fold glow, and floating bokeh sparkles, with **6 selectable shader themes** (*PS3 Noir*, *Steam Blue*, *Crimson*, *Emerald*, *Cyber Violet*, and *Auto-Match Selected Game*) and smooth RGB transitions.
+- **Hero Clear Logos & Dynamic Ambient Accent:** Displays transparent SteamGridDB clear logos on the hero banner when available and samples focused game/app art to subtly tint the glow orb, top hairline, active tab underline, and progress dots.
 - **Adaptive controller support & audio:** Automatically detects USB-C **Abxylute S9** (even when in DualSense USB mode), Xbox/handheld pads, and Bluetooth DualSense/DualShock with a manual **Controller Glyphs** override (`Auto` / `S9 / Xbox` / `PlayStation`) in **Audio & Controls**. Includes smooth accelerating hold-to-scroll, carousel wrapping, and synthesized high-passed UI sound cues (`≥190 Hz`) safe for bus-powered portable monitors.
 - **In-app GitHub self-updater:** Check for and install new releases directly from `shadoku1/Dreamdeck` via **MENU → System & Updates → Check for Updates** using Android's native `PackageInstaller`.
 - **Automatic game artwork scraping:** Supports SteamGridDB v2 (when an API key is supplied via Quick Access or `/sdcard/BubLauncher/steamgriddb.key`) with zero-key Steam Store / CDN fallback.
@@ -32,8 +33,10 @@ A lightweight, controller-first **Android Handheld & Samsung DeX gaming launcher
 | Browse carousel / grid | D-Pad / Left Stick | D-Pad / Left Stick |
 | Launch / Select | `A` / `Enter` | `Cross` |
 | Switch tabs / categories | `LB` / `RB` | `L1` / `R1` |
+| Fast jump (5 cards or A–Z letter) | `LT` / `RT` | `L2` / `R2` |
+| Adjust menu sliders | `D-Pad Left / Right` | `D-Pad Left / Right` |
 | Pin / unpin favorite | `Select` | `Select` |
-| Toggle audio output (DeX) | `X` | `Square` |
+| Audio output (DeX) / Filter (`GAMES`) | `X` | `Square` |
 | Open Quick Access `MENU` | `Y` / `Start` / `Menu` | `Triangle` |
 | Close drawer / cancel download | `B` / `Back` | `Circle` |
 

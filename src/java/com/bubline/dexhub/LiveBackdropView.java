@@ -39,10 +39,22 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         "    gl_Position = vec4(aPos, 0.0, 1.0);\n" +
         "}\n";
 
+    public static final int THEME_NOIR = 0;
+    public static final int THEME_STEAM_BLUE = 1;
+    public static final int THEME_CRIMSON = 2;
+    public static final int THEME_EMERALD = 3;
+    public static final int THEME_VIOLET = 4;
+    public static final int THEME_AUTO = 5;
+
+    public static final String[] THEME_NAMES = {
+        "PS3 Noir", "Steam Blue", "Crimson", "Emerald", "Cyber Violet", "Auto-Match"
+    };
+
     private static final String BG_FRAG =
         "precision highp float;\n" +
         "varying vec2 vUv;\n" +
         "uniform float uTime;\n" +
+        "uniform vec3 uBgTint;\n" +
         "void main() {\n" +
         "    vec3 voidBlack = vec3(0.0, 0.0, 0.0);\n" +
         "    float floorMask = smoothstep(0.84, 0.0, vUv.y);\n" +
@@ -50,10 +62,10 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         "    float diag = 0.80 + 0.20 * sin(vUv.x * 2.5 - vUv.y * 1.4 - uTime * 0.08);\n" +
         "    float edge = 1.0 - abs(vUv.x * 2.0 - 1.0);\n" +
         "    float horiz = 0.68 + 0.32 * pow(max(edge, 0.0001), 0.7);\n" +
-        "    vec3 charcoal = vec3(0.115, 0.120, 0.132) * floorMask * diag * horiz;\n" +
+        "    vec3 charcoal = uBgTint * floorMask * diag * horiz;\n" +
         "    float bandA = exp(-pow(max(abs(vUv.y - 0.66) * 3.1, 0.0001), 1.8));\n" +
         "    float bandB = exp(-pow(max(abs(vUv.y - 0.32) * 3.0, 0.0001), 1.8));\n" +
-        "    charcoal += vec3(0.044, 0.046, 0.052) * (bandA * 0.65 + bandB * 0.85) * horiz;\n" +
+        "    charcoal += (uBgTint * 0.388) * (bandA * 0.65 + bandB * 0.85) * horiz;\n" +
         "    gl_FragColor = vec4(voidBlack + charcoal, 1.0);\n" +
         "}\n";
 
@@ -119,6 +131,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
     private static final String RIBBON_FRAG =
         "precision highp float;\n" +
         "uniform float uIntensity;\n" +
+        "uniform vec3 uSmokeCol;\n" +
+        "uniform vec3 uGlowCol;\n" +
         "varying float vFresnel;\n" +
         "varying float vV;\n" +
         "varying float vDepth;\n" +
@@ -128,9 +142,7 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         "    float edgeSoft = smoothstep(1.0, 0.66, abs(vV));\n" +
         "    float silky = 0.92 + 0.08 * sin(vV * 22.0);\n" +
         "    float foldLight = clamp(vFresnel * 1.12 + vEdgeGlow * 0.34, 0.0, 1.0);\n" +
-        "    vec3 smoke = vec3(0.32, 0.33, 0.36);\n" +
-        "    vec3 silver = vec3(0.95, 0.97, 1.0);\n" +
-        "    vec3 col = mix(smoke, silver, smoothstep(0.12, 0.85, foldLight));\n" +
+        "    vec3 col = mix(uSmokeCol, uGlowCol, smoothstep(0.12, 0.85, foldLight));\n" +
         "    float alpha = edgeSoft * silky * uIntensity\n" +
         "        * (0.048 + 0.34 * vFresnel + 0.18 * vFresnel * vFresnel + 0.11 * vEdgeGlow)\n" +
         "        * (0.76 + 0.24 * vDepth)\n" +
@@ -186,6 +198,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
 
     private static final String PART_FRAG =
         "precision highp float;\n" +
+        "uniform vec3 uSparkleCol;\n" +
+        "uniform vec3 uBokehCol;\n" +
         "varying float vAlpha;\n" +
         "varying float vKind;\n" +
         "void main() {\n" +
@@ -196,10 +210,10 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         "    vec3 col;\n" +
         "    if (vKind < 0.5) {\n" +
         "        mask = exp(-r2 * 28.0) + 0.38 * exp(-r2 * 8.0);\n" +
-        "        col = vec3(0.96, 0.98, 1.0);\n" +
+        "        col = uSparkleCol;\n" +
         "    } else {\n" +
         "        mask = smoothstep(0.25, 0.055, r2);\n" +
-        "        col = vec3(0.84, 0.87, 0.92);\n" +
+        "        col = uBokehCol;\n" +
         "    }\n" +
         "    gl_FragColor = vec4(col, clamp(mask * vAlpha, 0.0, 1.0));\n" +
         "}\n";
@@ -207,6 +221,13 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
     private final Object lock = new Object();
     private volatile boolean running = false;
     private volatile boolean opaqueBase = true;
+    private volatile int themePreset = THEME_NOIR;
+    private volatile int accentColor = 0xFF1A9FFF;
+    private final float[] targetBg = { 0.115f, 0.120f, 0.132f };
+    private final float[] targetSmoke = { 0.32f, 0.33f, 0.36f };
+    private final float[] targetGlow = { 0.95f, 0.97f, 1.00f };
+    private final float[] targetSparkle = { 0.96f, 0.98f, 1.00f };
+    private final float[] targetBokeh = { 0.84f, 0.87f, 0.92f };
     private boolean destroyed = false;
     private boolean sizeChanged = false;
     private boolean needsSingleFrame = false;
@@ -230,6 +251,80 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         if (this.opaqueBase == opaque) return;
         this.opaqueBase = opaque;
         synchronized (lock) {
+            needsSingleFrame = true;
+            lock.notifyAll();
+        }
+    }
+
+    public void setThemePreset(int preset) {
+        this.themePreset = preset;
+        recomputePalette();
+    }
+
+    public void setAccentColor(int argb) {
+        this.accentColor = argb;
+        if (this.themePreset == THEME_AUTO) {
+            recomputePalette();
+        }
+    }
+
+    private void recomputePalette() {
+        float br, bg, bb, sr, sg, sb, gr, gg, gb, pr, pg, pb, kr, kg, kb;
+        switch (themePreset) {
+            case THEME_STEAM_BLUE:
+                br = 0.045f; bg = 0.105f; bb = 0.185f;
+                sr = 0.10f;  sg = 0.38f;  sb = 0.68f;
+                gr = 0.56f;  gg = 0.84f;  gb = 1.00f;
+                pr = 0.78f;  pg = 0.94f;  pb = 1.00f;
+                kr = 0.42f;  kg = 0.76f;  kb = 0.98f;
+                break;
+            case THEME_CRIMSON:
+                br = 0.175f; bg = 0.042f; bb = 0.062f;
+                sr = 0.58f;  sg = 0.12f;  sb = 0.18f;
+                gr = 1.00f;  gg = 0.56f;  gb = 0.52f;
+                pr = 1.00f;  pg = 0.84f;  pb = 0.80f;
+                kr = 0.95f;  kg = 0.42f;  kb = 0.44f;
+                break;
+            case THEME_EMERALD:
+                br = 0.042f; bg = 0.155f; bb = 0.112f;
+                sr = 0.10f;  sg = 0.52f;  sb = 0.36f;
+                gr = 0.52f;  gg = 0.98f;  gb = 0.76f;
+                pr = 0.82f;  pg = 1.00f;  pb = 0.90f;
+                kr = 0.40f;  kg = 0.88f;  kb = 0.68f;
+                break;
+            case THEME_VIOLET:
+                br = 0.118f; bg = 0.052f; bb = 0.195f;
+                sr = 0.42f;  sg = 0.18f;  sb = 0.72f;
+                gr = 0.84f;  gg = 0.58f;  gb = 1.00f;
+                pr = 0.94f;  pg = 0.82f;  pb = 1.00f;
+                kr = 0.72f;  kg = 0.48f;  kb = 0.98f;
+                break;
+            case THEME_AUTO: {
+                float r = ((accentColor >> 16) & 0xFF) / 255f;
+                float g = ((accentColor >> 8) & 0xFF) / 255f;
+                float b = (accentColor & 0xFF) / 255f;
+                br = 0.025f + r * 0.155f; bg = 0.028f + g * 0.155f; bb = 0.036f + b * 0.155f;
+                sr = 0.10f + r * 0.52f;   sg = 0.10f + g * 0.52f;   sb = 0.12f + b * 0.52f;
+                gr = 0.46f + r * 0.54f;   gg = 0.46f + g * 0.54f;   gb = 0.48f + b * 0.52f;
+                pr = 0.72f + r * 0.28f;   pg = 0.72f + g * 0.28f;   pb = 0.74f + b * 0.26f;
+                kr = 0.36f + r * 0.58f;   kg = 0.36f + g * 0.58f;   kb = 0.38f + b * 0.56f;
+                break;
+            }
+            case THEME_NOIR:
+            default:
+                br = 0.115f; bg = 0.120f; bb = 0.132f;
+                sr = 0.32f;  sg = 0.33f;  sb = 0.36f;
+                gr = 0.95f;  gg = 0.97f;  gb = 1.00f;
+                pr = 0.96f;  pg = 0.98f;  pb = 1.00f;
+                kr = 0.84f;  kg = 0.87f;  kb = 0.92f;
+                break;
+        }
+        synchronized (lock) {
+            targetBg[0] = br; targetBg[1] = bg; targetBg[2] = bb;
+            targetSmoke[0] = sr; targetSmoke[1] = sg; targetSmoke[2] = sb;
+            targetGlow[0] = gr; targetGlow[1] = gg; targetGlow[2] = gb;
+            targetSparkle[0] = pr; targetSparkle[1] = pg; targetSparkle[2] = pb;
+            targetBokeh[0] = kr; targetBokeh[1] = kg; targetBokeh[2] = kb;
             needsSingleFrame = true;
             lock.notifyAll();
         }
@@ -352,6 +447,7 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         private int bgProg = 0;
         private int bgAPos = -1;
         private int bgUTime = -1;
+        private int bgUTint = -1;
         private int bgVbo = 0;
 
         private int ribProg = 0;
@@ -362,6 +458,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         private int ribUParamsB = -1;
         private int ribUFresnelPow = -1;
         private int ribUIntensity = -1;
+        private int ribUSmokeCol = -1;
+        private int ribUGlowCol = -1;
         private int ribVbo = 0;
         private int ribIbo = 0;
         private int ribIndexCount = 0;
@@ -371,7 +469,16 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
         private int partAAnim = -1;
         private int partUTime = -1;
         private int partUAspect = -1;
+        private int partUSparkleCol = -1;
+        private int partUBokehCol = -1;
         private int partVbo = 0;
+
+        private final float[] curBg = { 0.115f, 0.120f, 0.132f };
+        private final float[] curSmoke = { 0.32f, 0.33f, 0.36f };
+        private final float[] curGlow = { 0.95f, 0.97f, 1.00f };
+        private final float[] curSparkle = { 0.96f, 0.98f, 1.00f };
+        private final float[] curBokeh = { 0.84f, 0.87f, 0.92f };
+        private long lastFrameMs = 0L;
 
         RenderThread() {
             super("BubXmbWaveGL");
@@ -426,6 +533,7 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             bgProg = linkProgram(BG_VERT, BG_FRAG);
             bgAPos = GLES20.glGetAttribLocation(bgProg, "aPos");
             bgUTime = GLES20.glGetUniformLocation(bgProg, "uTime");
+            bgUTint = GLES20.glGetUniformLocation(bgProg, "uBgTint");
 
             float[] quad = {
                 -1f, -1f,
@@ -456,6 +564,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             ribUParamsB = GLES20.glGetUniformLocation(ribProg, "uParamsB");
             ribUFresnelPow = GLES20.glGetUniformLocation(ribProg, "uFresnelPow");
             ribUIntensity = GLES20.glGetUniformLocation(ribProg, "uIntensity");
+            ribUSmokeCol = GLES20.glGetUniformLocation(ribProg, "uSmokeCol");
+            ribUGlowCol = GLES20.glGetUniformLocation(ribProg, "uGlowCol");
 
             int vCols = RIBBON_COLS + 1;
             int vRows = RIBBON_ROWS + 1;
@@ -505,6 +615,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             partAAnim = GLES20.glGetAttribLocation(partProg, "aAnim");
             partUTime = GLES20.glGetUniformLocation(partProg, "uTime");
             partUAspect = GLES20.glGetUniformLocation(partProg, "uAspect");
+            partUSparkleCol = GLES20.glGetUniformLocation(partProg, "uSparkleCol");
+            partUBokehCol = GLES20.glGetUniformLocation(partProg, "uBokehCol");
 
             // 6 floats per particle: (x0, yOff, sizePx, speed, phase, kind)
             float[] pData = new float[PARTICLE_TOTAL * 6];
@@ -559,11 +671,27 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             return ((x >>> 40) & 0xFFFF) / 65535f;
         }
 
-        private void drawFrame(float t, float aspect, boolean opaque) {
+        private void lerpVec3(float[] cur, float[] tgt, float step) {
+            cur[0] += (tgt[0] - cur[0]) * step;
+            cur[1] += (tgt[1] - cur[1]) * step;
+            cur[2] += (tgt[2] - cur[2]) * step;
+        }
+
+        private void drawFrame(float t, float aspect, boolean opaque, float dt) {
+            float step = Math.min(1f, Math.max(0.05f, dt * 3.5f));
+            synchronized (lock) {
+                lerpVec3(curBg, targetBg, step);
+                lerpVec3(curSmoke, targetSmoke, step);
+                lerpVec3(curGlow, targetGlow, step);
+                lerpVec3(curSparkle, targetSparkle, step);
+                lerpVec3(curBokeh, targetBokeh, step);
+            }
+
             if (opaque) {
                 GLES20.glDisable(GLES20.GL_BLEND);
                 GLES20.glUseProgram(bgProg);
                 GLES20.glUniform1f(bgUTime, t);
+                GLES20.glUniform3f(bgUTint, curBg[0], curBg[1], curBg[2]);
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, bgVbo);
                 GLES20.glEnableVertexAttribArray(bgAPos);
                 GLES20.glVertexAttribPointer(bgAPos, 2, GLES20.GL_FLOAT, false, 8, 0);
@@ -581,6 +709,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             GLES20.glUseProgram(ribProg);
             GLES20.glUniform1f(ribUTime, t);
             GLES20.glUniform1f(ribUAspect, aspect);
+            GLES20.glUniform3f(ribUSmokeCol, curSmoke[0], curSmoke[1], curSmoke[2]);
+            GLES20.glUniform3f(ribUGlowCol, curGlow[0], curGlow[1], curGlow[2]);
 
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ribVbo);
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, ribIbo);
@@ -622,6 +752,8 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
             GLES20.glUseProgram(partProg);
             GLES20.glUniform1f(partUTime, t);
             GLES20.glUniform1f(partUAspect, aspect);
+            GLES20.glUniform3f(partUSparkleCol, curSparkle[0], curSparkle[1], curSparkle[2]);
+            GLES20.glUniform3f(partUBokehCol, curBokeh[0], curBokeh[1], curBokeh[2]);
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, partVbo);
             GLES20.glEnableVertexAttribArray(partAPosSeed);
             GLES20.glEnableVertexAttribArray(partAAnim);
@@ -694,12 +826,14 @@ public class LiveBackdropView extends TextureView implements TextureView.Surface
                     }
 
                     long frameStart = SystemClock.uptimeMillis();
+                    float dt = (lastFrameMs > 0L) ? Math.min(0.2f, Math.max(0.001f, (frameStart - lastFrameMs) * 0.001f)) : 0.016f;
+                    lastFrameMs = frameStart;
                     if (doResize) {
                         GLES20.glViewport(0, 0, curW, curH);
                     }
                     float t = (frameStart - startMs) * 0.001f;
                     float aspect = (float) curW / Math.max(1f, (float) curH);
-                    drawFrame(t, aspect, doOpaque);
+                    drawFrame(t, aspect, doOpaque, dt);
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface);
 
                     long elapsed = SystemClock.uptimeMillis() - frameStart;
