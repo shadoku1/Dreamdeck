@@ -293,15 +293,21 @@ public class MainActivity extends Activity {
     private TextView sortPill;
     private TextView layoutPill;
     private TextView searchPill;
+    private LinearLayout contentCol;
     private View carouselTopSpacer;
+    private View carouselBotSpacer;
+    private LinearLayout heroRow;
     private FrameLayout carouselWrap;
-    private ScrollView gridScroll;
-    private LinearLayout gridCol;
-    private int libraryGridCols = 4;
+    private LinearLayout verticalStage;
+    private ScrollView verticalScroll;
+    private LinearLayout verticalCol;
+    private LinearLayout verticalHeroSlot;
+    private int verticalItemStride = 0;
     private ValueAnimator kenBurnsAnim;
     private TextView shelfCountView;
     private LinearLayout heroLeft;
     private TextView heroTagView;
+    private FrameLayout heroTitleSlot;
     private ImageView heroLogoView;
     private TextView heroTitleView;
     private TextView heroSubView;
@@ -1673,7 +1679,7 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         // --- INNER CONTENT CONTAINER ---
-        LinearLayout contentCol = new LinearLayout(this);
+        contentCol = new LinearLayout(this);
         contentCol.setOrientation(LinearLayout.VERTICAL);
         contentCol.setPadding(dp(contentPadXDp), 0, dp(contentPadXDp), 0);
         mainCol.addView(contentCol, new LinearLayout.LayoutParams(
@@ -1706,7 +1712,7 @@ public class MainActivity extends Activity {
         srpLp.rightMargin = dp(8);
         shelfHeaderRow.addView(searchPill, srpLp);
 
-        layoutPill = makeShelfChip(DeXAutoService.getLibraryLayout(this) == 1 ? "GRID" : "CAROUSEL");
+        layoutPill = makeShelfChip(DeXAutoService.getLibraryLayout(this) == 1 ? "VERTICAL" : "CAROUSEL");
         layoutPill.setOnClickListener(v -> toggleLibraryLayout());
         LinearLayout.LayoutParams lpLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1771,18 +1777,53 @@ public class MainActivity extends Activity {
         contentCol.addView(carouselWrap, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // --- BOX-ART GRID VIEW (toggled via Library Layout / GRID chip) ---
-        gridScroll = new ScrollView(this);
-        gridScroll.setVerticalScrollBarEnabled(false);
-        gridScroll.setFocusable(false);
-        gridScroll.setDefaultFocusHighlightEnabled(false);
-        gridScroll.setVisibility(View.GONE);
-        gridCol = new LinearLayout(this);
-        gridCol.setOrientation(LinearLayout.VERTICAL);
-        gridCol.setPadding(dp(8), dp(10), dp(8), dp(12));
-        gridScroll.addView(gridCol, new FrameLayout.LayoutParams(
+        // --- LEFT-OF-CENTER VERTICAL CAROUSEL (toggled via Library Layout / VERTICAL chip) ---
+        verticalStage = new LinearLayout(this);
+        verticalStage.setOrientation(isPortrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        verticalStage.setClipChildren(false);
+        verticalStage.setClipToPadding(false);
+        verticalStage.setVisibility(View.GONE);
+
+        verticalScroll = new ScrollView(this);
+        verticalScroll.setVerticalScrollBarEnabled(false);
+        verticalScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        verticalScroll.setClipChildren(false);
+        verticalScroll.setClipToPadding(false);
+        verticalScroll.setFocusable(false);
+        verticalScroll.setDefaultFocusHighlightEnabled(false);
+
+        verticalCol = new LinearLayout(this);
+        verticalCol.setOrientation(LinearLayout.VERTICAL);
+        verticalCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        verticalCol.setClipChildren(false);
+        verticalCol.setClipToPadding(false);
+        verticalScroll.addView(verticalCol, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        contentCol.addView(gridScroll, new LinearLayout.LayoutParams(
+
+        if (isPortrait) {
+            LinearLayout portRow = new LinearLayout(this);
+            portRow.setOrientation(LinearLayout.HORIZONTAL);
+            portRow.setClipChildren(false);
+            portRow.setClipToPadding(false);
+            portRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 0.10f));
+            portRow.addView(verticalScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.68f));
+            portRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 0.22f));
+            verticalStage.addView(portRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            verticalHeroSlot = null;
+        } else {
+            // Left breathing spacer places the vertical wheel slightly left of center
+            verticalStage.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 0.14f));
+            verticalStage.addView(verticalScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f));
+
+            verticalHeroSlot = new LinearLayout(this);
+            verticalHeroSlot.setOrientation(LinearLayout.VERTICAL);
+            verticalHeroSlot.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            verticalHeroSlot.setPadding(dp(isCompact ? 22 : 44), dp(8), dp(isCompact ? 12 : 24), dp(8));
+            verticalStage.addView(verticalHeroSlot, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.50f));
+        }
+
+        contentCol.addView(verticalStage, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // --- PROGRESS DOTS ---
@@ -1795,7 +1836,7 @@ public class MainActivity extends Activity {
         contentCol.addView(dotsRow, dotsLp);
 
         // --- GAME DETAIL + STEAM GREEN PLAY BUTTON ---
-        LinearLayout heroRow = new LinearLayout(this);
+        heroRow = new LinearLayout(this);
         heroRow.setOrientation(isPortrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         heroRow.setGravity(isPortrait ? Gravity.START : Gravity.CENTER_VERTICAL);
         heroRow.setPadding(dp(8), dp(2), dp(8), dp(2));
@@ -1822,7 +1863,7 @@ public class MainActivity extends Activity {
         heroLeft.addView(heroTagView, tagLp);
 
         // Fixed-height hero title slot prevents ANY vertical layout jitter when switching between logos & text
-        FrameLayout heroTitleSlot = new FrameLayout(this);
+        heroTitleSlot = new FrameLayout(this);
         LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(isCompact ? 46 : 66));
         slotLp.bottomMargin = dp(2);
@@ -1879,7 +1920,8 @@ public class MainActivity extends Activity {
         else playLp.leftMargin = dp(isCompact ? 14 : 24);
         heroRow.addView(playBtnView, playLp);
 
-        contentCol.addView(new View(this), new LinearLayout.LayoutParams(1, 0, isCompact ? 0.45f : 0.65f));
+        carouselBotSpacer = new View(this);
+        contentCol.addView(carouselBotSpacer, new LinearLayout.LayoutParams(1, 0, isCompact ? 0.45f : 0.65f));
 
         // --- BOTTOM FOOTER BAR ---
         View botHairline = new View(this);
@@ -2202,8 +2244,8 @@ public class MainActivity extends Activity {
             sortPill.setVisibility(activeTab == TAB_GAMES || activeTab == TAB_ALL_APPS ? View.VISIBLE : View.GONE);
         }
         if (layoutPill != null) {
-            boolean isGrid = DeXAutoService.getLibraryLayout(this) == 1;
-            layoutPill.setText(isGrid ? "GRID" : "CAROUSEL");
+            boolean isVert = DeXAutoService.getLibraryLayout(this) == 1;
+            layoutPill.setText(isVert ? "VERTICAL" : "CAROUSEL");
             layoutPill.setVisibility(View.VISIBLE);
         }
         if (searchPill != null) {
@@ -2240,7 +2282,84 @@ public class MainActivity extends Activity {
         playSfx(sfxTabId, 0.45f, next == 1 ? 1.06f : 0.96f);
         updateShelfChips();
         rebuildCarousel();
-        Toast.makeText(this, next == 1 ? "Layout: Box-Art Grid" : "Layout: Carousel", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, next == 1 ? "Layout: Vertical Carousel" : "Layout: Horizontal Carousel", Toast.LENGTH_SHORT).show();
+    }
+
+    private void placeHeroRow(boolean inVerticalRightPane) {
+        if (heroRow == null || contentCol == null) return;
+        ViewGroup desiredParent = (inVerticalRightPane && !isPortrait && verticalHeroSlot != null)
+            ? verticalHeroSlot : contentCol;
+        if (heroRow.getParent() == desiredParent) return;
+        if (heroRow.getParent() instanceof ViewGroup) {
+            ((ViewGroup) heroRow.getParent()).removeView(heroRow);
+        }
+        if (desiredParent == verticalHeroSlot) {
+            heroRow.setOrientation(LinearLayout.VERTICAL);
+            heroRow.setGravity(Gravity.START);
+            heroRow.setPadding(0, 0, 0, 0);
+            if (heroLeft != null) {
+                heroLeft.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            if (heroTitleSlot != null) {
+                LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                slotLp.bottomMargin = dp(2);
+                heroTitleSlot.setLayoutParams(slotLp);
+                heroTitleSlot.setMinimumHeight(dp(isCompact ? 46 : 66));
+            }
+            if (heroTitleView != null) {
+                heroTitleView.setMaxLines(2);
+            }
+            if (playBtnView != null) {
+                LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                playLp.topMargin = dp(isCompact ? 14 : 20);
+                playLp.leftMargin = 0;
+                playBtnView.setLayoutParams(playLp);
+            }
+            verticalHeroSlot.addView(heroRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            heroRow.setOrientation(isPortrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            heroRow.setGravity(isPortrait ? Gravity.START : Gravity.CENTER_VERTICAL);
+            heroRow.setPadding(dp(8), dp(2), dp(8), dp(2));
+            if (heroLeft != null) {
+                heroLeft.setLayoutParams(isPortrait
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            if (heroTitleSlot != null) {
+                LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(isCompact ? 46 : 66));
+                slotLp.bottomMargin = dp(2);
+                heroTitleSlot.setLayoutParams(slotLp);
+                heroTitleSlot.setMinimumHeight(0);
+            }
+            if (heroTitleView != null) {
+                heroTitleView.setMaxLines(1);
+            }
+            if (playBtnView != null) {
+                LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (isPortrait) {
+                    playLp.topMargin = dp(12);
+                    playLp.leftMargin = 0;
+                } else {
+                    playLp.topMargin = 0;
+                    playLp.leftMargin = dp(isCompact ? 14 : 24);
+                }
+                playBtnView.setLayoutParams(playLp);
+            }
+            int insertIdx = (carouselBotSpacer != null) ? contentCol.indexOfChild(carouselBotSpacer) : -1;
+            if (insertIdx >= 0) {
+                contentCol.addView(heroRow, insertIdx, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                contentCol.addView(heroRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
     }
 
     private void showFilterPickerDialog() {
@@ -2511,8 +2630,8 @@ public class MainActivity extends Activity {
                 menuEntries.add(new MenuEntry("preview_vid", "Preview Trailers", prevVid, "ON", "OFF"));
                 boolean bootAnim = DeXAutoService.isBootAnimEnabled(this);
                 menuEntries.add(new MenuEntry("boot_anim", "Boot Animation", bootAnim, "ON", "OFF"));
-                boolean isGridMode = DeXAutoService.getLibraryLayout(this) == 1;
-                menuEntries.add(new MenuEntry("lib_layout", "Library Layout", isGridMode, "GRID", "CAROUSEL"));
+                boolean isVertMode = DeXAutoService.getLibraryLayout(this) == 1;
+                menuEntries.add(new MenuEntry("lib_layout", "Library Layout", isVertMode, "VERTICAL", "CAROUSEL"));
                 boolean perfStats = DeXAutoService.isShowPerfStats(this);
                 menuEntries.add(new MenuEntry("perf_stats", "Temp & Power Stats", perfStats, "ON", "OFF"));
                 menuEntries.add(new MenuEntry("bright_slider", "Screen Brightness", brightPct >= 0, brightBadge, brightBadge));
@@ -2793,7 +2912,7 @@ public class MainActivity extends Activity {
                 break;
             case "lib_layout":
                 toggleLibraryLayout();
-                updateMenuVisuals();
+                renderMenuScreen();
                 break;
             case "sfx_pack": {
                 int nextPack = (DeXAutoService.getSoundPack(this) + 1) % SoundPackManager.PACK_NAMES.length;
@@ -4101,6 +4220,11 @@ public class MainActivity extends Activity {
         cardViews.clear();
         List<AppEntry> list = activeList();
         if (list.isEmpty()) {
+            if (verticalStage != null) verticalStage.setVisibility(View.GONE);
+            if (carouselWrap != null) carouselWrap.setVisibility(View.VISIBLE);
+            if (carouselTopSpacer != null) carouselTopSpacer.setVisibility(View.VISIBLE);
+            if (carouselBotSpacer != null) carouselBotSpacer.setVisibility(View.VISIBLE);
+            placeHeroRow(false);
             emptyHintView.setVisibility(View.VISIBLE);
             if (shelfCountView != null) shelfCountView.setText("0 / 0");
             heroTagView.setText(activeTab == TAB_FAVORITES ? "FAVORITES" : (activeTab == TAB_GAMES ? "HOME" : "ALL APPS"));
@@ -4113,34 +4237,51 @@ public class MainActivity extends Activity {
         }
         emptyHintView.setVisibility(View.GONE);
 
-        final boolean isGridMode = (DeXAutoService.getLibraryLayout(this) == 1) && (gridScroll != null && gridCol != null);
-        if (carouselWrap != null) carouselWrap.setVisibility(isGridMode ? View.GONE : View.VISIBLE);
-        if (dotsRow != null) dotsRow.setVisibility(isGridMode ? View.GONE : View.VISIBLE);
-        if (carouselTopSpacer != null) carouselTopSpacer.setVisibility(isGridMode ? View.GONE : View.VISIBLE);
-        if (gridScroll != null) {
-            gridScroll.setVisibility(isGridMode ? View.VISIBLE : View.GONE);
-            if (isGridMode) gridCol.removeAllViews();
+        final boolean isVerticalMode = (DeXAutoService.getLibraryLayout(this) == 1)
+            && (verticalStage != null && verticalScroll != null && verticalCol != null);
+        if (carouselWrap != null) carouselWrap.setVisibility(isVerticalMode ? View.GONE : View.VISIBLE);
+        if (dotsRow != null) dotsRow.setVisibility(isVerticalMode ? View.GONE : View.VISIBLE);
+        if (carouselTopSpacer != null) carouselTopSpacer.setVisibility(isVerticalMode ? View.GONE : View.VISIBLE);
+        if (carouselBotSpacer != null) carouselBotSpacer.setVisibility(isVerticalMode ? View.GONE : View.VISIBLE);
+        if (verticalStage != null) {
+            verticalStage.setVisibility(isVerticalMode ? View.VISIBLE : View.GONE);
+            if (isVerticalMode) verticalCol.removeAllViews();
         }
-        libraryGridCols = isPortrait ? 3 : (isCompact ? 4 : 5);
+        placeHeroRow(isVerticalMode);
 
         // Balanced 4:5 console glass card proportions on APPS tab (instead of skinny 2:3 game posters)
         int ch = dp(activeTab == TAB_ALL_APPS ? Math.round(cardHDp * 0.82f) : cardHDp);
         int gap = dp(cardGapDp);
         int rad = dp(CARD_RADIUS_DP);
-
-        LinearLayout currentGridRow = null;
-        int gridCardH = dp(isCompact ? 118 : 205);
-        int gridGap = dp(isCompact ? 8 : 14);
+        int vGap = dp(isCompact ? 14 : 22);
 
         for (int i = 0; i < list.size(); i++) {
             final int idx = i;
             final AppEntry entry = list.get(i);
-            final boolean useFloatingLogo = !isGridMode && DeXAutoService.isHeroLogosEnabled(this)
+            final boolean useFloatingLogo = DeXAutoService.isHeroLogosEnabled(this)
                 && entry.isGame && entry.media.logo != null && activeTab != TAB_ALL_APPS;
-            final boolean isWide = !isGridMode && !useFloatingLogo && (activeTab == TAB_GAMES && i == 0);
-            int cw = useFloatingLogo
-                ? dp(isCompact ? 185 : 270)
-                : dp(isWide ? wideCardWDp : cardWDp);
+            final boolean isWide = isVerticalMode
+                ? (!useFloatingLogo && activeTab != TAB_ALL_APPS)
+                : (!useFloatingLogo && (activeTab == TAB_GAMES && i == 0));
+            int cw;
+            int itemH;
+            if (isVerticalMode) {
+                if (useFloatingLogo) {
+                    cw = dp(isPortrait ? 210 : (isCompact ? 205 : 295));
+                    itemH = dp(isPortrait ? 82 : (isCompact ? 76 : 112));
+                } else if (activeTab == TAB_ALL_APPS) {
+                    cw = dp(isPortrait ? 180 : (isCompact ? 175 : 245));
+                    itemH = dp(isPortrait ? 88 : (isCompact ? 84 : 120));
+                } else {
+                    cw = dp(isPortrait ? 205 : (isCompact ? 195 : 280));
+                    itemH = dp(isPortrait ? 102 : (isCompact ? 96 : 142));
+                }
+            } else {
+                cw = useFloatingLogo
+                    ? dp(isCompact ? 185 : 270)
+                    : dp(isWide ? wideCardWDp : cardWDp);
+                itemH = ch;
+            }
 
             FrameLayout card = new FrameLayout(this);
             card.setFocusable(false);
@@ -4211,18 +4352,19 @@ public class MainActivity extends Activity {
             // Soft centered radial spotlight behind the icon badge
             View iconGlow = new View(this);
             iconGlow.setTag("icon_glow");
-            int glowSz = dp(isCompact ? 110 : 180);
+            int glowSz = dp(isVerticalMode ? (isCompact ? 74 : 110) : (isCompact ? 110 : 180));
             FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(glowSz, glowSz);
             glp.gravity = Gravity.CENTER;
-            glp.bottomMargin = dp(isCompact ? 10 : 16);
+            glp.bottomMargin = dp(isVerticalMode ? (isCompact ? 8 : 12) : (isCompact ? 10 : 16));
             fallbackBox.addView(iconGlow, glp);
 
             // Crisp uniform squircle glass frame around launcher icons
-            final int badgeRad = dp(isCompact ? 14 : 20);
-            int badgeSz = dp(isCompact ? 62 : 98);
+            int badgeRadDp = isVerticalMode ? (isCompact ? 10 : 14) : (isCompact ? 14 : 20);
+            final int badgeRad = dp(badgeRadDp);
+            int badgeSz = dp(isVerticalMode ? (isCompact ? 42 : 62) : (isCompact ? 62 : 98));
             FrameLayout iconFrame = new FrameLayout(this);
             iconFrame.setTag("icon_frame");
-            iconFrame.setBackground(roundBg(Color.parseColor("#2AFFFFFF"), isCompact ? 14 : 20, Color.parseColor("#38FFFFFF"), 1));
+            iconFrame.setBackground(roundBg(Color.parseColor("#2AFFFFFF"), badgeRadDp, Color.parseColor("#38FFFFFF"), 1));
             iconFrame.setElevation(dp(8));
             iconFrame.setClipToOutline(true);
             iconFrame.setOutlineProvider(new ViewOutlineProvider() {
@@ -4234,25 +4376,25 @@ public class MainActivity extends Activity {
             ImageView iconIv = new ImageView(this);
             iconIv.setTag("icon");
             iconIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int icoPad = dp(isCompact ? 7 : 10);
+            int icoPad = dp(isVerticalMode ? (isCompact ? 4 : 6) : (isCompact ? 7 : 10));
             iconIv.setPadding(icoPad, icoPad, icoPad, icoPad);
             iconFrame.addView(iconIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             FrameLayout.LayoutParams icoLp = new FrameLayout.LayoutParams(badgeSz, badgeSz);
             icoLp.gravity = Gravity.CENTER;
-            icoLp.bottomMargin = dp(isCompact ? 10 : 16);
+            icoLp.bottomMargin = dp(isVerticalMode ? (isCompact ? 10 : 14) : (isCompact ? 10 : 16));
             fallbackBox.addView(iconFrame, icoLp);
 
             TextView fbTitle = new TextView(this);
             fbTitle.setText(entry.title);
             fbTitle.setTextColor(COL_TEXT);
             fbTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            fbTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 13);
+            fbTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isVerticalMode ? (isCompact ? 9.5f : 11.5f) : (isCompact ? 10 : 13));
             fbTitle.setGravity(Gravity.CENTER);
-            fbTitle.setMaxLines(2);
+            fbTitle.setMaxLines(isVerticalMode ? 1 : 2);
             fbTitle.setEllipsize(TextUtils.TruncateAt.END);
-            fbTitle.setPadding(dp(8), dp(16), dp(8), dp(10));
+            fbTitle.setPadding(dp(8), dp(isVerticalMode ? 10 : 16), dp(8), dp(isVerticalMode ? 6 : 10));
             fbTitle.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { Color.TRANSPARENT, Color.parseColor("#E6060A12") }
@@ -4288,18 +4430,11 @@ public class MainActivity extends Activity {
             card.addView(borderOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            if (isGridMode) {
-                if (i % libraryGridCols == 0) {
-                    currentGridRow = new LinearLayout(this);
-                    currentGridRow.setOrientation(LinearLayout.HORIZONTAL);
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rlp.bottomMargin = gridGap;
-                    gridCol.addView(currentGridRow, rlp);
-                }
-                LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(0, gridCardH, 1f);
-                if (i % libraryGridCols != libraryGridCols - 1) gclp.rightMargin = gridGap;
-                currentGridRow.addView(card, gclp);
+            if (isVerticalMode) {
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(cw, itemH);
+                vlp.gravity = Gravity.CENTER_HORIZONTAL;
+                if (i < list.size() - 1) vlp.bottomMargin = vGap;
+                verticalCol.addView(card, vlp);
             } else {
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(cw, ch);
                 clp.rightMargin = (i < list.size() - 1) ? gap : dp(isCompact ? 32 : 64);
@@ -4321,22 +4456,20 @@ public class MainActivity extends Activity {
             loadCardArtAsync(entry, isWide, coverIv, logoIv, shadeV, iconIv, fallbackBox);
         }
 
-        if (isGridMode && currentGridRow != null) {
-            int rem = list.size() % libraryGridCols;
-            if (rem != 0) {
-                for (int k = rem; k < libraryGridCols; k++) {
-                    LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 1, 1f);
-                    if (k != libraryGridCols - 1) sp.rightMargin = gridGap;
-                    currentGridRow.addView(new View(this), sp);
-                }
-            }
-        }
-
-        rebuildDots(isGridMode ? 0 : list.size());
+        rebuildDots(isVerticalMode ? 0 : list.size());
         if (selectedIndex >= list.size()) selectedIndex = list.size() - 1;
         if (selectedIndex < 0) selectedIndex = 0;
-        if (isGridMode) {
-            gridScroll.post(() -> updateSelection(false, false, 0, false));
+        if (isVerticalMode) {
+            verticalScroll.post(() -> {
+                int vpH = verticalScroll.getHeight();
+                int firstH = (!cardViews.isEmpty() && cardViews.get(0).getHeight() > 0)
+                    ? cardViews.get(0).getHeight()
+                    : dp(isCompact ? 84 : 120);
+                verticalItemStride = firstH + vGap;
+                int padY = Math.max(dp(24), (vpH - firstH) / 2);
+                verticalCol.setPadding(dp(18), padY, dp(22), padY);
+                verticalScroll.post(() -> updateSelection(false, false, 0, false));
+            });
         } else {
             carouselScroll.post(() -> updateSelection(false, false, 0, false));
         }
@@ -4489,7 +4622,10 @@ public class MainActivity extends Activity {
                         if (iconGlow != null) {
                             GradientDrawable radial = new GradientDrawable();
                             radial.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-                            radial.setGradientRadius(dp(isCompact ? 55 : 90));
+                            int glowPx = (iconGlow.getLayoutParams() != null && iconGlow.getLayoutParams().width > 0)
+                                ? iconGlow.getLayoutParams().width
+                                : dp(isCompact ? 110 : 180);
+                            radial.setGradientRadius(glowPx * 0.5f);
                             radial.setColors(new int[] {
                                 Color.argb(95, Color.red(brandCol), Color.green(brandCol), Color.blue(brandCol)),
                                 Color.TRANSPARENT
@@ -4513,6 +4649,8 @@ public class MainActivity extends Activity {
         int liftDp = isCompact ? 4 : 8;
         int sinkDp = isCompact ? 2 : 4;
         long cardDur = fast ? 110L : 210L;
+        boolean isVertNow = (DeXAutoService.getLibraryLayout(this) == 1)
+            && (verticalStage != null && verticalStage.getVisibility() == View.VISIBLE);
 
         // Depth-of-field spring lift on cards (and pure floating aura for Clear Logo cards)
         for (int i = 0; i < cardViews.size(); i++) {
@@ -4522,21 +4660,38 @@ public class MainActivity extends Activity {
             View logoAura = card.findViewWithTag("logo_aura");
             int dist = Math.abs(i - selectedIndex);
             boolean sel = (dist == 0);
-            float tScale = isLogoCard
-                ? (sel ? 1.16f : (dist == 1 ? 0.86f : 0.76f))
-                : (sel ? 1.09f : (dist == 1 ? 0.97f : 0.93f));
-            float tTransY = isLogoCard
-                ? (sel ? -dp(isCompact ? 6 : 10) : 0f)
-                : (sel ? -dp(liftDp) : (dist == 1 ? 0f : dp(sinkDp)));
-            float tAlpha = isLogoCard
-                ? (sel ? 1.0f : (dist == 1 ? 0.62f : 0.42f))
-                : (sel ? 1.0f : (dist == 1 ? 0.84f : 0.66f));
+            float tScale;
+            float tTransX;
+            float tTransY;
+            float tAlpha;
+            if (isVertNow) {
+                tScale = isLogoCard
+                    ? (sel ? 1.18f : (dist == 1 ? 0.82f : 0.66f))
+                    : (sel ? 1.08f : (dist == 1 ? 0.90f : 0.80f));
+                tAlpha = isLogoCard
+                    ? (sel ? 1.0f : (dist == 1 ? 0.54f : 0.28f))
+                    : (sel ? 1.0f : (dist == 1 ? 0.68f : 0.42f));
+                tTransX = sel ? dp(isCompact ? 10 : 18) : (dist == 1 ? 0f : -dp(isCompact ? 6 : 10));
+                tTransY = 0f;
+            } else {
+                tScale = isLogoCard
+                    ? (sel ? 1.16f : (dist == 1 ? 0.86f : 0.76f))
+                    : (sel ? 1.09f : (dist == 1 ? 0.97f : 0.93f));
+                tTransX = 0f;
+                tTransY = isLogoCard
+                    ? (sel ? -dp(isCompact ? 6 : 10) : 0f)
+                    : (sel ? -dp(liftDp) : (dist == 1 ? 0f : dp(sinkDp)));
+                tAlpha = isLogoCard
+                    ? (sel ? 1.0f : (dist == 1 ? 0.62f : 0.42f))
+                    : (sel ? 1.0f : (dist == 1 ? 0.84f : 0.66f));
+            }
 
             card.animate().cancel();
             if (smooth) {
                 card.animate()
                     .scaleX(tScale)
                     .scaleY(tScale)
+                    .translationX(tTransX)
                     .translationY(tTransY)
                     .alpha(tAlpha)
                     .setDuration(cardDur)
@@ -4545,6 +4700,7 @@ public class MainActivity extends Activity {
             } else {
                 card.setScaleX(tScale);
                 card.setScaleY(tScale);
+                card.setTranslationX(tTransX);
                 card.setTranslationY(tTransY);
                 card.setAlpha(tAlpha);
             }
@@ -4575,14 +4731,28 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Custom smooth scroll (Horizontal Carousel OR Vertical Grid)
+        // Custom smooth scroll (Horizontal OR Vertical Carousel)
         final FrameLayout target = cardViews.get(selectedIndex);
-        boolean isGridNow = (DeXAutoService.getLibraryLayout(this) == 1) && (gridScroll != null && gridScroll.getVisibility() == View.VISIBLE);
-        if (isGridNow) {
-            final View rowParent = (target.getParent() instanceof View) ? (View) target.getParent() : target;
-            int destY = rowParent.getTop() - Math.max(0, (gridScroll.getHeight() - rowParent.getHeight()) / 2);
-            if (smooth) gridScroll.smoothScrollTo(0, Math.max(0, destY));
-            else gridScroll.scrollTo(0, Math.max(0, destY));
+        if (isVertNow) {
+            int scrollH = verticalScroll.getHeight();
+            if (scrollH > 0) {
+                int maxScroll = Math.max(0, verticalCol.getHeight() - scrollH);
+                int destY = target.getTop() - (scrollH - target.getHeight()) / 2;
+                if (destY < 0) destY = 0;
+                if (destY > maxScroll) destY = maxScroll;
+                if (scrollAnim != null) scrollAnim.cancel();
+                if (smooth) {
+                    int startY = verticalScroll.getScrollY();
+                    long sDur = wrapped ? 310L : (fast ? 125L : 230L);
+                    scrollAnim = ValueAnimator.ofInt(startY, destY);
+                    scrollAnim.setDuration(sDur);
+                    scrollAnim.setInterpolator(new DecelerateInterpolator(2.2f));
+                    scrollAnim.addUpdateListener(a -> verticalScroll.scrollTo(0, (Integer) a.getAnimatedValue()));
+                    scrollAnim.start();
+                } else {
+                    verticalScroll.scrollTo(0, destY);
+                }
+            }
         } else {
             int scrollW = carouselScroll.getWidth();
             if (scrollW > 0) {
@@ -4618,10 +4788,17 @@ public class MainActivity extends Activity {
         updateDynamicAccentFor(cur);
         if (smooth && !fast && dir != 0 && heroLeft != null) {
             heroLeft.animate().cancel();
-            heroLeft.setTranslationX(dir * dp(20));
+            if (isVertNow) {
+                heroLeft.setTranslationX(0f);
+                heroLeft.setTranslationY(dir * dp(16));
+            } else {
+                heroLeft.setTranslationY(0f);
+                heroLeft.setTranslationX(dir * dp(20));
+            }
             heroLeft.setAlpha(0.25f);
             heroLeft.animate()
                 .translationX(0f)
+                .translationY(0f)
                 .alpha(1.0f)
                 .setDuration(180)
                 .setInterpolator(new DecelerateInterpolator(2f))
@@ -4634,6 +4811,7 @@ public class MainActivity extends Activity {
             }
         } else if (heroLeft != null) {
             heroLeft.setTranslationX(0f);
+            heroLeft.setTranslationY(0f);
             heroLeft.setAlpha(1.0f);
         }
 
@@ -5764,23 +5942,24 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        if (!wpOpen && !menuOpen && (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            int dir = (kc == KeyEvent.KEYCODE_DPAD_RIGHT) ? 1 : -1;
-            if (wpOpen) {
-            if (action == KeyEvent.ACTION_UP) return true;
-        }
-        if (menuOpen) {
-            if (action == KeyEvent.ACTION_UP) return true;
-        }
-
-        if (action == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) {
-                    startHoldScroll(dir);
+        boolean isVertLayout = DeXAutoService.getLibraryLayout(this) == 1;
+        if (!wpOpen && !menuOpen) {
+            int dir = 0;
+            if (!isVertLayout && (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                dir = (kc == KeyEvent.KEYCODE_DPAD_RIGHT) ? 1 : -1;
+            } else if (isVertLayout && (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                dir = (kc == KeyEvent.KEYCODE_DPAD_DOWN) ? 1 : -1;
+            }
+            if (dir != 0) {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        startHoldScroll(dir);
+                    }
+                    return true;
+                } else if (action == KeyEvent.ACTION_UP) {
+                    stopHoldScroll();
+                    return true;
                 }
-                return true;
-            } else if (action == KeyEvent.ACTION_UP) {
-                stopHoldScroll();
-                return true;
             }
         }
 
@@ -5878,12 +6057,6 @@ public class MainActivity extends Activity {
                 if (event.getRepeatCount() == 0) openSearchOverlay();
                 return true;
             }
-            if (DeXAutoService.getLibraryLayout(this) == 1 && (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN)) {
-                if (event.getRepeatCount() == 0) {
-                    stepSelection(kc == KeyEvent.KEYCODE_DPAD_DOWN ? libraryGridCols : -libraryGridCols, false);
-                }
-                return true;
-            }
             if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK) {
                 return true;
             }
@@ -5941,8 +6114,13 @@ public class MainActivity extends Activity {
             }
 
             int newDir = 0;
-            if (hx < -0.50f || lx < -0.50f) newDir = -1;
-            else if (hx > 0.50f || lx > 0.50f) newDir = 1;
+            if (DeXAutoService.getLibraryLayout(this) == 1) {
+                if (hy < -0.50f || ly < -0.50f) newDir = -1;
+                else if (hy > 0.50f || ly > 0.50f) newDir = 1;
+            } else {
+                if (hx < -0.50f || lx < -0.50f) newDir = -1;
+                else if (hx > 0.50f || lx > 0.50f) newDir = 1;
+            }
 
             if (newDir != stickHoldDir) {
                 stickHoldDir = newDir;

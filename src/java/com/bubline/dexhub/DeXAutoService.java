@@ -300,7 +300,7 @@ public class DeXAutoService extends AccessibilityService {
     private static final String KEY_PREVIEW_VIDEOS = "preview_videos";
     private static final String KEY_SHOW_PERF_STATS = "show_perf_stats";
     private static final String KEY_SOUND_PACK = "sound_pack";
-    private static final String KEY_LIBRARY_LAYOUT = "library_layout"; // 0=CAROUSEL, 1=GRID
+    private static final String KEY_LIBRARY_LAYOUT = "library_layout"; // 0=CAROUSEL, 1=VERTICAL
     private static final String KEY_PLAY_DAYS = "play_days";
     private static final String KEY_SAVED_BRIGHTNESS = "saved_brightness"; // -1=AUTO, 10..100
     private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
