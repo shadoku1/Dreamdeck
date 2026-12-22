@@ -199,9 +199,13 @@ public class DeXAutoService extends AccessibilityService {
         SharedPreferences sp = prefs(ctx);
         long now = System.currentTimeMillis();
         int count = sp.getInt("play_count_" + pkg, 0);
+        Set<String> days = getPlayDays(ctx);
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date(now));
+        days.add(today);
         sp.edit()
             .putLong("last_played_" + pkg, now)
             .putInt("play_count_" + pkg, count + 1)
+            .putStringSet(KEY_PLAY_DAYS, days)
             .putString("active_session_pkg", pkg)
             .putLong("active_session_start_ms", now)
             .apply();
@@ -294,6 +298,10 @@ public class DeXAutoService extends AccessibilityService {
     private static final String KEY_HERO_LOGOS = "hero_logos";
     private static final String KEY_BOOT_ANIM = "boot_anim";
     private static final String KEY_PREVIEW_VIDEOS = "preview_videos";
+    private static final String KEY_SHOW_PERF_STATS = "show_perf_stats";
+    private static final String KEY_SOUND_PACK = "sound_pack";
+    private static final String KEY_LIBRARY_LAYOUT = "library_layout"; // 0=CAROUSEL, 1=GRID
+    private static final String KEY_PLAY_DAYS = "play_days";
     private static final String KEY_SAVED_BRIGHTNESS = "saved_brightness"; // -1=AUTO, 10..100
     private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
     private static final String KEY_CACHED_UPDATE_TAG = "cached_update_tag";
@@ -381,6 +389,35 @@ public class DeXAutoService extends AccessibilityService {
 
     public static void setPreviewVideosEnabled(Context ctx, boolean enabled) {
         prefs(ctx).edit().putBoolean(KEY_PREVIEW_VIDEOS, enabled).apply();
+    }
+
+    public static boolean isShowPerfStats(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_SHOW_PERF_STATS, false);
+    }
+
+    public static void setShowPerfStats(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_SHOW_PERF_STATS, enabled).apply();
+    }
+
+    public static int getSoundPack(Context ctx) {
+        return prefs(ctx).getInt(KEY_SOUND_PACK, 0);
+    }
+
+    public static void setSoundPack(Context ctx, int packId) {
+        prefs(ctx).edit().putInt(KEY_SOUND_PACK, packId).apply();
+    }
+
+    public static int getLibraryLayout(Context ctx) {
+        return prefs(ctx).getInt(KEY_LIBRARY_LAYOUT, 0);
+    }
+
+    public static void setLibraryLayout(Context ctx, int layout) {
+        prefs(ctx).edit().putInt(KEY_LIBRARY_LAYOUT, layout).apply();
+    }
+
+    public static Set<String> getPlayDays(Context ctx) {
+        Set<String> stored = prefs(ctx).getStringSet(KEY_PLAY_DAYS, null);
+        return (stored != null) ? new HashSet<String>(stored) : new HashSet<String>();
     }
 
     public static int getSavedBrightness(Context ctx) {

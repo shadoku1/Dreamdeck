@@ -405,6 +405,21 @@ public class ArtworkScraper {
         return null;
     }
 
+    public static List<String> resolveScreenshots(String pkg) {
+        List<String> out = new ArrayList<>();
+        String[] bases = { "screenshot", "screenshot_2", "screenshot_3", "screenshot_4" };
+        for (String base : bases) {
+            for (String ext : new String[] { ".jpg", ".png", ".webp" }) {
+                File f = resolveAuxFile(pkg, base + ext, 1024L);
+                if (f != null) {
+                    out.add(f.getAbsolutePath());
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     public static String resolveVideo(String pkg) {
         File f = resolveAuxFile(pkg, "video.mp4", 10_000L);
         return (f != null) ? f.getAbsolutePath() : null;
@@ -835,10 +850,13 @@ public class ArtworkScraper {
                                 if (needShot) {
                                     JSONArray shots = data.optJSONArray("screenshots");
                                     if (shots != null && shots.length() > 0) {
-                                        JSONObject s0 = shots.optJSONObject(0);
-                                        if (s0 != null) {
-                                            String su = s0.optString("path_thumbnail", s0.optString("path_full", ""));
-                                            if (!su.isEmpty() && downloadImage(su, dir, "screenshot")) any = true;
+                                        int lim = Math.min(4, shots.length());
+                                        for (int si = 0; si < lim; si++) {
+                                            JSONObject sObj = shots.optJSONObject(si);
+                                            if (sObj == null) continue;
+                                            String su = sObj.optString("path_full", sObj.optString("path_thumbnail", ""));
+                                            String slotName = (si == 0) ? "screenshot" : ("screenshot_" + (si + 1));
+                                            if (!su.isEmpty() && downloadImage(su, dir, slotName)) any = true;
                                         }
                                     }
                                 }

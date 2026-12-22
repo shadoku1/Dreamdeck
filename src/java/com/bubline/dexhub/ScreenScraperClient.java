@@ -205,8 +205,12 @@ public class ScreenScraperClient {
                     if (u != null && ArtworkScraper.downloadImagePublic(u, dir, "hero")) any = true;
                 }
                 if (forceOverwrite || ArtworkScraper.resolveScreenshot(pkg) == null) {
-                    String u = pickMediaUrl(medias, new String[] { "ss", "sstitle" });
+                    String u = pickMediaUrl(medias, new String[] { "ss" });
                     if (u != null && ArtworkScraper.downloadImagePublic(u, dir, "screenshot")) any = true;
+                    String u2 = pickMediaUrl(medias, new String[] { "sstitle" });
+                    if (u2 != null && !u2.equals(u) && ArtworkScraper.downloadImagePublic(u2, dir, "screenshot_2")) any = true;
+                    String u3 = pickMediaUrl(medias, new String[] { "fanart" });
+                    if (u3 != null && !u3.equals(u) && !u3.equals(u2) && ArtworkScraper.downloadImagePublic(u3, dir, "screenshot_3")) any = true;
                 }
                 if (forceOverwrite || ArtworkScraper.resolveVideo(pkg) == null) {
                     String u = pickMediaUrl(medias, new String[] { "video-normalized", "video" });

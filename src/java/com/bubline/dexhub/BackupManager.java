@@ -57,6 +57,9 @@ public class BackupManager {
     private static boolean shouldSkipKey(String key) {
         if (key == null || key.isEmpty()) return true;
         if ("sgdb_api_key".equals(key)) return true;
+        if ("ra_api_key".equals(key)) return true;
+        if ("ss_pass".equals(key) || "ss_dev_pass".equals(key)) return true;
+        if ("guest_pin_hash".equals(key) || "guest_pin_salt".equals(key)) return true;
         if (key.startsWith("active_session_")) return true;
         return false;
     }
