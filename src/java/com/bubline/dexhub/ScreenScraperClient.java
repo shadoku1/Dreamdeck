@@ -224,6 +224,25 @@ public class ScreenScraperClient {
         }
     }
 
+    public static boolean scrapeTrailerOnly(Context ctx, String pkg, String title, int systemId) {
+        Credentials creds = getCredentials(ctx);
+        if (!creds.isConfigured()) return false;
+        try {
+            JSONObject jeu = queryJeu(creds, title, systemId);
+            if (jeu == null) return false;
+            JSONArray medias = jeu.optJSONArray("medias");
+            if (medias == null) return false;
+            String u = pickMediaUrl(medias, new String[] { "video-normalized", "video" });
+            if (u == null) return false;
+            File dir = ArtworkScraper.ensurePkgDirPublic(pkg);
+            if (dir == null) return false;
+            return ArtworkScraper.downloadVideoPublic(u, dir, "video");
+        } catch (Throwable t) {
+            Log.w(TAG, "ScreenScraper trailer fetch failed for " + title + ": " + t.getMessage());
+            return false;
+        }
+    }
+
     public static List<ArtworkScraper.ArtCandidate> fetchCandidates(Context ctx, String title,
                                                                     int systemId, String slot) {
         List<ArtworkScraper.ArtCandidate> list = new ArrayList<ArtworkScraper.ArtCandidate>();

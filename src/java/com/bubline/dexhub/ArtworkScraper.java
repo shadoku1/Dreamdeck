@@ -645,7 +645,8 @@ public class ArtworkScraper {
                     if (shouldSkipScrape(t.pkg)) continue;
                     MediaPaths existing = resolveMedia(t.pkg);
                     boolean needsMeta = GameMetadata.load(t.pkg).description.isEmpty();
-                    if (!forceOverwrite && !existing.needsScrape() && !needsMeta) continue;
+                    boolean needsVideo = (resolveVideo(t.pkg) == null);
+                    if (!forceOverwrite && !existing.needsScrape() && !needsMeta && !needsVideo) continue;
                     checked++;
 
                     boolean gotAny = false;
@@ -662,9 +663,10 @@ public class ArtworkScraper {
                         }
                     }
                     // Engine 2: Zero-key Steam Store Search + Valve CDN + appdetails metadata & preview trailer
-                    if (!gotAny || forceOverwrite || needsMeta) {
+                    boolean stillNeedsVideo = (resolveVideo(t.pkg) == null);
+                    if (!gotAny || forceOverwrite || needsMeta || stillNeedsVideo) {
                         MediaPaths afterSgdb = resolveMedia(t.pkg);
-                        if (forceOverwrite || afterSgdb.needsScrape() || needsMeta) {
+                        if (forceOverwrite || afterSgdb.needsScrape() || needsMeta || stillNeedsVideo) {
                             boolean gotSteam = scrapeViaSteamStore(t.pkg, t.title, forceOverwrite, afterSgdb);
                             gotAny = gotAny || gotSteam;
                         }
@@ -694,6 +696,81 @@ public class ArtworkScraper {
                 }
             }
         });
+    }
+
+    public interface TrailerCallback {
+        void onComplete(boolean found, String detail);
+    }
+
+    public static boolean scrapeSteamTrailerOnly(String pkg, String title) {
+        try {
+            String q = cleanTitle(title);
+            String enc = URLEncoder.encode(q, "UTF-8");
+            String body = httpGetText("https://store.steampowered.com/api/storesearch/?term=" + enc + "&l=english&cc=US", null);
+            if (body == null) return false;
+            JSONObject root = new JSONObject(body);
+            JSONArray items = root.optJSONArray("items");
+            if (items == null || items.length() == 0) return false;
+
+            int appId = pickBestMatchId(items, q);
+            if (appId <= 0) return false;
+
+            String detailsBody = httpGetText(
+                "https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english&cc=US", null);
+            if (detailsBody == null) return false;
+            JSONObject dRoot = new JSONObject(detailsBody);
+            JSONObject appObj = dRoot.optJSONObject(String.valueOf(appId));
+            if (appObj == null || !appObj.optBoolean("success", false)) return false;
+            JSONObject data = appObj.optJSONObject("data");
+            if (data == null) return false;
+            JSONArray movies = data.optJSONArray("movies");
+            if (movies == null || movies.length() == 0) return false;
+            JSONObject mv0 = movies.optJSONObject(0);
+            if (mv0 == null) return false;
+            JSONObject mp4 = mv0.optJSONObject("mp4");
+            String vu = (mp4 != null) ? mp4.optString("480", mp4.optString("max", "")) : "";
+            if (vu.isEmpty()) return false;
+            File dir = ensurePkgDir(pkg);
+            if (dir == null) return false;
+            return downloadVideoPublic(vu, dir, "video");
+        } catch (Throwable t) {
+            Log.w(TAG, "Steam trailer fetch failed for " + title + ": " + t.getMessage());
+            return false;
+        }
+    }
+
+    public static void scrapeTrailerAsync(final Context ctx, final ScrapeTarget target, final TrailerCallback cb) {
+        if (ctx == null || target == null) {
+            if (cb != null) UI.post(() -> cb.onComplete(false, "Invalid game target"));
+            return;
+        }
+        new Thread(() -> {
+            boolean found = false;
+            String source = null;
+            try {
+                if (ScreenScraperClient.isConfigured(ctx)) {
+                    if (ScreenScraperClient.scrapeTrailerOnly(ctx, target.pkg, target.title, target.ssSystemId)) {
+                        found = true;
+                        source = "ScreenScraper";
+                    }
+                }
+                if (!found && scrapeSteamTrailerOnly(target.pkg, target.title)) {
+                    found = true;
+                    source = "Steam";
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Trailer scrape error for " + target.title + ": " + t.getMessage());
+            }
+            final boolean fFound = found;
+            final String fDetail = found
+                ? source
+                : (ScreenScraperClient.isConfigured(ctx)
+                    ? "No trailer found on ScreenScraper or Steam"
+                    : "No Steam trailer found (set up ScreenScraper for console/retro trailers)");
+            if (cb != null) {
+                UI.post(() -> cb.onComplete(fFound, fDetail));
+            }
+        }).start();
     }
 
     private static boolean scrapeViaSteamGridDb(String pkg, String title, String apiKey,
