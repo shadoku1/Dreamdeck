@@ -831,7 +831,7 @@ class GameDetailsController {
             return;
         }
         GameMetadata.setLaunchSettings(a, cur.pkg, ls);
-        a.playSfx(a.sfxScrollId, 0.38f, dir >= 0 ? 1.04f : 0.96f);
+        a.playSfx(a.sfxMenuTickId, 0.42f, dir >= 0 ? 1.04f : 0.96f);
         renderDetailOptions();
     }
 
@@ -891,7 +891,7 @@ class GameDetailsController {
         if (next > maxIdx) next = -1;
         if (next != detailFocusIdx) {
             detailFocusIdx = next;
-            a.playSfx(a.sfxScrollId, 0.38f, 1.0f);
+            a.playSfx(a.sfxMenuTickId, 0.42f, 1.0f);
             updateDetailOptionFocus(true);
         }
     }
@@ -1496,7 +1496,7 @@ class GameDetailsController {
 
         if (!alreadyOpen) {
             if (detailScroll != null) detailScroll.post(() -> detailScroll.scrollTo(0, 0));
-            a.playSfx(a.sfxMenuOpenId, 0.48f, 1.0f);
+            a.playSfx(a.sfxMenuOpenId, 0.46f, 1.0f);
             detailOverlay.animate().cancel();
             detailOverlay.setAlpha(0f);
             detailOverlay.setVisibility(View.VISIBLE);
@@ -1518,7 +1518,7 @@ class GameDetailsController {
         detailOpen = false;
         detailLaunchSubmenu = false;
         a.syncOverlayBackdropBlur();
-        a.playSfx(a.sfxMenuBackId, 0.45f, 1.0f);
+        a.playSfx(a.sfxMenuBackId, 0.44f, 1.0f);
         if (detailOverlay != null) {
             detailOverlay.animate().cancel();
             if (detailCard != null) {

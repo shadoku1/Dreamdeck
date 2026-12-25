@@ -261,6 +261,7 @@ public class MainActivity extends Activity {
     int sfxTabId;
     int sfxMenuOpenId;
     int sfxMenuBackId;
+    int sfxMenuTickId;
     BootSplashView activeBootSplash = null;
     MediaPlayer bootSoundPlayer = null;
     boolean soundPoolReady = false;
@@ -952,7 +953,7 @@ public class MainActivity extends Activity {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
             soundPool = new SoundPool.Builder()
-                .setMaxStreams(4)
+                .setMaxStreams(8)
                 .setAudioAttributes(attrs)
                 .build();
             int[] ids = SoundPackManager.loadIntoSoundPool(this, soundPool, DeXAutoService.getSoundPack(this));
@@ -961,6 +962,7 @@ public class MainActivity extends Activity {
             sfxTabId = ids[2];
             sfxMenuOpenId = ids[3];
             sfxMenuBackId = ids[4];
+            sfxMenuTickId = ids[5];
             soundPoolReady = true;
         } catch (Throwable t) {
             android.util.Log.w("BublineDexHub", "initSounds failed: " + t);
@@ -2023,7 +2025,7 @@ public class MainActivity extends Activity {
             if (activeTab != tabId) {
                 activeTab = tabId;
                 selectedIndex = 0;
-                playSfx(sfxTabId, 0.52f, 1.0f);
+                playSfx(sfxTabId, 0.48f, 1.0f);
                 updateTabVisuals();
                 rebuildCarousel();
             }
@@ -2338,7 +2340,7 @@ public class MainActivity extends Activity {
             int step = Math.max(1, Math.round(max * 0.05f));
             int next = Math.max(0, Math.min(max, cur + dir * step));
             am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
-            playSfx(sfxScrollId, 0.35f, dir > 0 ? 1.05f : 0.94f);
+            playSfx(sfxMenuTickId, 0.38f, dir > 0 ? 1.05f : 0.94f);
         } catch (Throwable ignored) {}
     }
 
@@ -2358,7 +2360,7 @@ public class MainActivity extends Activity {
         }
         DeXAutoService.setSavedBrightness(this, next);
         applySavedBrightness();
-        playSfx(sfxScrollId, 0.35f, dir > 0 ? 1.05f : 0.94f);
+        playSfx(sfxMenuTickId, 0.38f, dir > 0 ? 1.05f : 0.94f);
     }
 
     void applySavedBrightness() {
@@ -3440,7 +3442,7 @@ public class MainActivity extends Activity {
                 } else {
                     int dir = (idx > selectedIndex) ? 1 : -1;
                     selectedIndex = idx;
-                    playSfx(sfxScrollId, 0.55f, dir > 0 ? 1.04f : 0.95f);
+                    playSfx(sfxScrollId, 0.54f, dir > 0 ? 1.03f : 0.97f);
                     updateSelection(true, false, dir, false);
                 }
             });
@@ -3979,7 +3981,7 @@ public class MainActivity extends Activity {
         if (e.romPath != null && e.emulatorPkg != null) {
             try {
                 Intent intent = RomScanner.buildLaunchIntent(this, e.emulatorPkg, e.romPath, e.tag);
-                playSfx(sfxLaunchId, 0.68f, 1.0f);
+                playSfx(sfxLaunchId, 0.64f, 1.0f);
                 DeXAutoService.recordGameLaunched(this, e.pkg);
                 needsResortOnResume = true;
                 ActivityOptions opts = ActivityOptions.makeBasic();
@@ -4009,7 +4011,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Cannot launch " + pkg, Toast.LENGTH_SHORT).show();
                 return;
             }
-            playSfx(sfxLaunchId, 0.68f, 1.0f);
+            playSfx(sfxLaunchId, 0.64f, 1.0f);
             DeXAutoService.recordGameLaunched(this, pkg);
             needsResortOnResume = true;
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -4050,8 +4052,8 @@ public class MainActivity extends Activity {
         int next = (selectedIndex + delta + count) % count;
         boolean wrapped = Math.abs(next - selectedIndex) > 1;
         selectedIndex = next;
-        float vol = fast ? 0.42f : 0.55f;
-        float rate = wrapped ? (delta > 0 ? 1.08f : 0.90f) : (delta > 0 ? 1.04f : 0.95f);
+        float vol = fast ? 0.42f : 0.56f;
+        float rate = wrapped ? (delta > 0 ? 1.05f : 0.94f) : (delta > 0 ? 1.03f : 0.97f);
         playSfx(sfxScrollId, vol, rate);
         updateSelection(true, fast, delta > 0 ? 1 : -1, wrapped);
     }
@@ -4067,7 +4069,7 @@ public class MainActivity extends Activity {
             activeTab = (activeTab == TAB_GAMES) ? TAB_ALL_APPS : TAB_GAMES;
         }
         selectedIndex = 0;
-        playSfx(sfxTabId, 0.52f, 1.0f);
+        playSfx(sfxTabId, 0.48f, 1.0f);
         updateTabVisuals();
         rebuildCarousel();
     }
@@ -4099,7 +4101,7 @@ public class MainActivity extends Activity {
             target = (selectedIndex + dir * 5 + n) % n;
         }
         selectedIndex = target;
-        playSfx(sfxTabId, 0.44f, dir > 0 ? 1.06f : 0.94f);
+        playSfx(sfxTabId, 0.42f, dir > 0 ? 1.05f : 0.95f);
         updateSelection(true, true, dir, false);
     }
 
@@ -4201,7 +4203,7 @@ public class MainActivity extends Activity {
                         if (gameDetails.detailLaunchSubmenu) {
                             gameDetails.detailLaunchSubmenu = false;
                             gameDetails.detailFocusIdx = 0;
-                            playSfx(sfxMenuBackId, 0.45f, 1.0f);
+                            playSfx(sfxMenuBackId, 0.44f, 1.0f);
                             gameDetails.renderDetailOptions();
                             gameDetails.updateDetailOptionFocus(true);
                             gameDetails.slideDetailOptionsWrap(-1);

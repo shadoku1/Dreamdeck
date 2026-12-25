@@ -201,7 +201,7 @@ class OverlaysController {
         mediaOpen = true;
         mediaIndex = Math.max(0, Math.min(index, mediaItems.size() - 1));
         mediaTitleTv.setText(title != null ? title : "Media");
-        a.playSfx(a.sfxMenuOpenId, 0.48f, 1.0f);
+        a.playSfx(a.sfxMenuOpenId, 0.46f, 1.0f);
         mediaOverlay.setVisibility(View.VISIBLE);
         a.syncOverlayBackdropBlur();
         showCurrentMediaItem();
@@ -239,7 +239,7 @@ class OverlaysController {
     void stepMediaViewer(int dir) {
         if (mediaItems.size() <= 1) return;
         mediaIndex = (mediaIndex + dir + mediaItems.size()) % mediaItems.size();
-        a.playSfx(a.sfxScrollId, 0.42f, dir > 0 ? 1.04f : 0.96f);
+        a.playSfx(a.sfxMenuTickId, 0.44f, dir > 0 ? 1.04f : 0.96f);
         showCurrentMediaItem();
     }
 
@@ -249,7 +249,7 @@ class OverlaysController {
         try { if (mediaVideo != null) mediaVideo.stopPlayback(); } catch (Throwable ignored) {}
         if (mediaOverlay != null) mediaOverlay.setVisibility(View.GONE);
         a.syncOverlayBackdropBlur();
-        a.playSfx(a.sfxMenuBackId, 0.45f, 1.0f);
+        a.playSfx(a.sfxMenuBackId, 0.44f, 1.0f);
     }
 
     FrameLayout buildSearchOverlay() {
@@ -361,7 +361,7 @@ class OverlaysController {
         if (searchInputEt != null) searchInputEt.setText("");
         updateAlphaChipVisuals();
         refreshSearchResults();
-        a.playSfx(a.sfxMenuOpenId, 0.48f, 1.0f);
+        a.playSfx(a.sfxMenuOpenId, 0.46f, 1.0f);
         a.syncOverlayBackdropBlur();
         searchOverlay.animate().cancel();
         searchOverlay.setAlpha(0f);
@@ -391,7 +391,7 @@ class OverlaysController {
                 (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null && searchInputEt != null) imm.hideSoftInputFromWindow(searchInputEt.getWindowToken(), 0);
         } catch (Throwable ignored) {}
-        a.playSfx(a.sfxMenuBackId, 0.45f, 1.0f);
+        a.playSfx(a.sfxMenuBackId, 0.44f, 1.0f);
     }
 
     void refreshSearchResults() {
@@ -552,7 +552,7 @@ class OverlaysController {
         }
         StatsDashboardHelper.Summary s = StatsDashboardHelper.compute(a, items);
         StatsDashboardHelper.populateView(a, statsBodyCol, s, a.currentAccentColor, a.isCompact);
-        a.playSfx(a.sfxMenuOpenId, 0.48f, 1.0f);
+        a.playSfx(a.sfxMenuOpenId, 0.46f, 1.0f);
         a.syncOverlayBackdropBlur();
         statsOverlay.animate().cancel();
         statsOverlay.setAlpha(0f);
@@ -577,7 +577,7 @@ class OverlaysController {
                     if (!statsOpen && statsOverlay != null) statsOverlay.setVisibility(View.GONE);
                 }).start();
         }
-        a.playSfx(a.sfxMenuBackId, 0.45f, 1.0f);
+        a.playSfx(a.sfxMenuBackId, 0.44f, 1.0f);
     }
 
 }

@@ -20,15 +20,15 @@ public class SoundPackManager {
     private static final int SAMPLE_RATE = 22050;
 
     public static final String[] PACK_NAMES = {
-        "Minimalist",
+        "DreamDeck",
         "PS3 XMB",
         "Switch Click",
         "Retro 8-Bit"
     };
 
-    /** Returns { scrollId, launchId, tabId, menuOpenId, menuBackId }. */
+    /** Returns { scrollId, launchId, tabId, menuOpenId, menuBackId, menuTickId }. */
     public static int[] loadIntoSoundPool(Context ctx, SoundPool sp, int packId) {
-        int[] ids = new int[5];
+        int[] ids = new int[6];
         if (ctx == null || sp == null) return ids;
         int safePack = Math.max(0, Math.min(PACK_NAMES.length - 1, packId));
         if (safePack == 0) {
@@ -37,13 +37,14 @@ public class SoundPackManager {
             ids[2] = sp.load(ctx, R.raw.sfx_tab, 1);
             ids[3] = sp.load(ctx, R.raw.sfx_menu_open, 1);
             ids[4] = sp.load(ctx, R.raw.sfx_menu_back, 1);
+            ids[5] = sp.load(ctx, R.raw.sfx_menu_tick, 1);
             return ids;
         }
 
-        File dir = new File(ctx.getCacheDir(), "sfx_pack_" + safePack);
+        File dir = new File(ctx.getCacheDir(), "sfx_pack_v2_" + safePack);
         if (!dir.exists()) dir.mkdirs();
-        String[] names = { "scroll.wav", "launch.wav", "tab.wav", "open.wav", "back.wav" };
-        for (int i = 0; i < 5; i++) {
+        String[] names = { "scroll.wav", "launch.wav", "tab.wav", "open.wav", "back.wav", "menu_tick.wav" };
+        for (int i = 0; i < 6; i++) {
             File f = new File(dir, names[i]);
             if (!f.exists() || f.length() < 64L) {
                 try {
@@ -68,6 +69,7 @@ public class SoundPackManager {
                 case 1: return chord(new double[]{ 523.25, 659.25, 987.77, 1318.5 }, 420, 0.24, true);
                 case 2: return toneSeq(new double[]{ 987.77, 1480.0 }, new int[]{ 45, 70 }, new double[]{ 0.16, 0.14 }, true, 1.0);
                 case 3: return chord(new double[]{ 659.25, 987.77 }, 180, 0.20, true);
+                case 5: return toneSeq(new double[]{ 1760.0 }, new int[]{ 38 }, new double[]{ 0.14 }, true, 1.0);
                 default: return toneSeq(new double[]{ 880.0, 587.33 }, new int[]{ 60, 100 }, new double[]{ 0.16, 0.12 }, true, 1.0);
             }
         } else if (pack == 2) {
@@ -77,6 +79,7 @@ public class SoundPackManager {
                 case 1: return toneSeq(new double[]{ 784.0, 1046.5, 1318.5 }, new int[]{ 55, 60, 180 }, new double[]{ 0.22, 0.22, 0.24 }, false, 1.0);
                 case 2: return clickPop(1180.0, 820.0, 46, 0.22);
                 case 3: return toneSeq(new double[]{ 659.25, 987.77 }, new int[]{ 45, 90 }, new double[]{ 0.22, 0.20 }, false, 1.0);
+                case 5: return clickPop(1380.0, 860.0, 24, 0.20);
                 default: return toneSeq(new double[]{ 740.0, 493.88 }, new int[]{ 45, 85 }, new double[]{ 0.20, 0.18 }, false, 1.0);
             }
         } else {
@@ -86,6 +89,7 @@ public class SoundPackManager {
                 case 1: return triSeq(new double[]{ 523.25, 659.25, 783.99, 1046.5 }, new int[]{ 55, 55, 55, 150 }, 0.24);
                 case 2: return triSeq(new double[]{ 587.33, 880.0 }, new int[]{ 40, 55 }, 0.22);
                 case 3: return triSeq(new double[]{ 440.0, 659.25 }, new int[]{ 45, 80 }, 0.22);
+                case 5: return triSeq(new double[]{ 880.0 }, new int[]{ 28 }, 0.18);
                 default: return triSeq(new double[]{ 659.25, 440.0 }, new int[]{ 45, 80 }, 0.20);
             }
         }

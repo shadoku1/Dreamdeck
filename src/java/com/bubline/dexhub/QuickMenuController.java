@@ -323,7 +323,7 @@ class QuickMenuController {
                 menuEntries.add(new MenuEntry("ui_sfx", "UI Sounds", uiSfx, "ON", "MUTED"));
                 int sfxPack = Math.max(0, Math.min(SoundPackManager.PACK_NAMES.length - 1, DeXAutoService.getSoundPack(a)));
                 menuEntries.add(new MenuEntry("sfx_pack", "UI Sound Pack", sfxPack != 0,
-                    SoundPackManager.PACK_NAMES[sfxPack].toUpperCase(Locale.US), "MINIMAL"));
+                    SoundPackManager.PACK_NAMES[sfxPack].toUpperCase(Locale.US), "DREAMDECK"));
                 menuEntries.add(new MenuEntry("glyph_mode", "Controller Glyphs", glyphMode != 0, glyphLabel, glyphLabel));
                 int mapPreset = ControllerMapper.getPreset(a);
                 menuEntries.add(new MenuEntry("ctrl_remap", "Controller Remapping", mapPreset != 0,
@@ -524,7 +524,7 @@ class QuickMenuController {
             a.updateTelemetry();
             renderMenuScreen(0);
             a.syncOverlayBackdropBlur();
-            a.playSfx(a.sfxMenuOpenId, 0.52f, 1.0f);
+            a.playSfx(a.sfxMenuOpenId, 0.48f, 1.0f);
             menuOverlay.animate().cancel();
             menuCard.animate().cancel();
             menuOverlay.setAlpha(0f);
@@ -542,7 +542,7 @@ class QuickMenuController {
 
     void closeQuickMenu(boolean playSound) {
         if (menuOpen && playSound) {
-            a.playSfx(a.sfxMenuBackId, 0.50f, 1.0f);
+            a.playSfx(a.sfxMenuBackId, 0.45f, 1.0f);
         }
         menuOpen = false;
         menuScreen = MENU_ROOT;
@@ -630,7 +630,7 @@ class QuickMenuController {
                 int nextPack = (DeXAutoService.getSoundPack(a) + 1) % SoundPackManager.PACK_NAMES.length;
                 DeXAutoService.setSoundPack(a, nextPack);
                 a.reloadSoundPack();
-                a.ui.postDelayed(() -> a.playSfx(a.sfxScrollId, 0.55f, 1.0f), 140L);
+                a.ui.postDelayed(() -> a.playSfx(a.sfxScrollId, 0.56f, 1.0f), 140L);
                 Toast.makeText(a, "Sound Pack: " + SoundPackManager.PACK_NAMES[nextPack], Toast.LENGTH_SHORT).show();
                 updateMenuVisuals();
                 break;
@@ -796,7 +796,7 @@ class QuickMenuController {
             case "ui_sfx": {
                 boolean next = !DeXAutoService.isUiSoundsEnabled(a);
                 DeXAutoService.setUiSoundsEnabled(a, next);
-                if (next) a.playSfx(a.sfxScrollId, 0.55f, 1.05f);
+                if (next) a.playSfx(a.sfxMenuTickId, 0.48f, 1.05f);
                 Toast.makeText(a, next ? "UI Sounds: ON" : "UI Sounds: MUTED", Toast.LENGTH_SHORT).show();
                 updateMenuVisuals();
                 break;
@@ -862,7 +862,7 @@ class QuickMenuController {
         int count = menuRows.size();
         if (count == 0) return;
         menuIndex = (menuIndex + delta + count) % count;
-        a.playSfx(a.sfxScrollId, 0.45f, delta > 0 ? 0.96f : 1.03f);
+        a.playSfx(a.sfxMenuTickId, 0.45f, delta > 0 ? 0.96f : 1.03f);
         updateMenuVisuals();
     }
 

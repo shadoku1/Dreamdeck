@@ -328,7 +328,7 @@ class WallpaperPickerController {
                 : "D-Pad: Browse   " + LauncherUiHelpers.BULLET + "   A: Download & Apply   " + LauncherUiHelpers.BULLET
                     + "   LB / RB: Category   " + LauncherUiHelpers.BULLET + "   B: Back");
         }
-        a.playSfx(a.sfxMenuOpenId, 0.52f, 1.0f);
+        a.playSfx(a.sfxMenuOpenId, 0.46f, 1.0f);
         wpOverlay.setAlpha(0f);
         wpOverlay.setVisibility(View.VISIBLE);
         a.syncOverlayBackdropBlur();
@@ -346,7 +346,7 @@ class WallpaperPickerController {
             wpDownloading = false;
         }
         if (wpOpen) {
-            a.playSfx(a.sfxMenuBackId, 0.48f, 1.0f);
+            a.playSfx(a.sfxMenuBackId, 0.44f, 1.0f);
         }
         boolean reopenMenu = returnToPrevMenu && wpReturnToMenu;
         wpReturnToMenu = false;
@@ -613,7 +613,7 @@ class WallpaperPickerController {
         int next = Math.max(0, Math.min(n - 1, wpFocusIndex + delta));
         if (next != wpFocusIndex) {
             wpFocusIndex = next;
-            a.playSfx(a.sfxScrollId, 0.44f, delta > 0 ? 0.98f : 1.03f);
+            a.playSfx(a.sfxMenuTickId, 0.44f, delta > 0 ? 0.98f : 1.03f);
             updateWallpaperFocus();
         }
     }
