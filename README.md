@@ -49,6 +49,7 @@ Every release ships **two signed APKs**. Pick the one that matches your device:
 - **Variant-Aware DreamDeck Updates:** Automatically selects the matching Standard or DeX APK from `shadoku1/Dreamdeck` releases.
 
 ### Visuals, Audio & Controls
+- **Obsidian Glass UI (v8.0):** Real Android 12+ GPU frosted-glass backdrop blur (`RenderEffect`) with depth scale-back while overlays are open, floating translucent edge-to-edge header & footer chrome, sliding tab & menu focus highlight pills, directional submenu slide transitions, smooth `ArgbEvaluator` accent morphing, scroll-edge fading, tactile button press feedback, console launch zoom transition, and a cinematic hero-banner **Game Settings** card with zero portrait clipping.
 - **Minimalist 2000s-Console Boot Intro (`BootSplashView`):** Smooth, banding-free 60/120 fps frosted-glass `D▸` intro with clean `DreamDeck` typography, warm stereo `Cmaj9` glassy-bell chime (`≥210 Hz`, ARZOPA-safe), and seamless alpha-dissolve handoff directly into the live launcher (automatically skipped when restarting to apply a wallpaper).
 - **Live Video Wallpapers + Local `.mp4` Import:** Curated SFW **`Featured`** tab plus 8 clean scenic/gaming categories with strict SFW token filtering, offline single-file cache, and local `.mp4` import.
 - **OpenGL ES 2.0 PS3 XMB Wave Noir Shader:** Four sweeping 3D silk-cloth ribbons with 6 selectable themes (*PS3 Noir*, *Steam Blue*, *Crimson*, *Emerald*, *Cyber Violet*, *Auto-Match Selected Game*). **XMB Wave Theme** automatically hides when a live/custom video wallpaper is active.
@@ -61,11 +62,13 @@ Every release ships **two signed APKs**. Pick the one that matches your device:
 
 ## Screenshots
 
-| GAMES Home (Floating Clear Logos & Dynamic Accent) | APPS Console Glass Tiles |
+| GAMES Home — Obsidian Glass & Floating Clear Logos | Vertical Carousel & Right-Pane Hero Showcase |
 | :---: | :---: |
-| ![DreamDeck GAMES home](docs/screenshot_home.png) | ![DreamDeck APPS Console Glass tiles](docs/screenshot_apps.png) |
-| **Quick Access — Display & Wallpaper** | **Live Wallpaper Picker (`FEATURED` + Local `.mp4`)** |
-| ![DreamDeck Display & Wallpaper menu](docs/screenshot_menu.png) | ![DreamDeck Live Wallpaper picker](docs/screenshot_picker.png) |
+| ![DreamDeck GAMES home](docs/screenshot_home.png) | ![DreamDeck Vertical Carousel](docs/screenshot_vertical.png) |
+| **APPS — Console Glass Tiles** | **Quick Access — Live GPU Frosted-Glass Blur** |
+| ![DreamDeck APPS Console Glass tiles](docs/screenshot_apps.png) | ![DreamDeck Quick Access frosted glass menu](docs/screenshot_menu.png) |
+| **Game Settings — Blended Hero Banner & Categorized Options** | **Inline Launch Settings Submenu** |
+| ![DreamDeck Game Settings card](docs/screenshot_game_settings.png) | ![DreamDeck inline Launch Settings submenu](docs/screenshot_launch_settings.png) |
 
 ## Controls
 

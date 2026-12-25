@@ -232,7 +232,7 @@ public class ArtworkScraper {
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
                 conn.setRequestProperty("Authorization", "Bearer " + key);
-                conn.setRequestProperty("User-Agent", "DreamDeck/6.2");
+                conn.setRequestProperty("User-Agent", "DreamDeck/8.0");
                 int code = conn.getResponseCode();
                 if (code == 401 || code == 403) {
                     status = STATUS_AUTH_ERR;
@@ -458,7 +458,7 @@ public class ArtworkScraper {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(20_000);
-            conn.setRequestProperty("User-Agent", "DreamDeck/6.0");
+            conn.setRequestProperty("User-Agent", "DreamDeck/8.0");
             if (conn.getResponseCode() != 200) return false;
             File target = new File(dir, baseName + ".mp4");
             File tmp = new File(dir, baseName + ".mp4.tmp");
@@ -491,6 +491,168 @@ public class ArtworkScraper {
             }
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String resolveRelativeUrl(String baseUrl, String rel) {
+        if (rel == null || rel.isEmpty()) return "";
+        if (rel.startsWith("http://") || rel.startsWith("https://")) return rel;
+        String cleanBase = baseUrl;
+        int q = cleanBase.indexOf('?');
+        if (q >= 0) cleanBase = cleanBase.substring(0, q);
+        if (rel.startsWith("/")) {
+            try {
+                URL u = new URL(cleanBase);
+                int port = u.getPort();
+                String hostPort = (port > 0) ? (u.getHost() + ":" + port) : u.getHost();
+                return u.getProtocol() + "://" + hostPort + rel;
+            } catch (Throwable ignored) {}
+        }
+        int slash = cleanBase.lastIndexOf('/');
+        String dirBase = (slash >= 0) ? cleanBase.substring(0, slash + 1) : cleanBase;
+        return dirBase + rel;
+    }
+
+    private static byte[] httpGetBytes(String urlStr, int maxBytes) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10_000);
+            conn.setReadTimeout(15_000);
+            conn.setRequestProperty("User-Agent", "DreamDeck/8.0");
+            if (conn.getResponseCode() != 200) return null;
+            InputStream is = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int r;
+            int total = 0;
+            while ((r = is.read(buf)) != -1) {
+                total += r;
+                if (total > maxBytes) {
+                    is.close();
+                    return null;
+                }
+                bos.write(buf, 0, r);
+            }
+            is.close();
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static boolean downloadSteamHlsVideo(String masterUrl, File dir, String baseName) {
+        if (masterUrl == null || masterUrl.isEmpty() || dir == null) return false;
+        File tmp = new File(dir, baseName + ".mp4.tmp");
+        FileOutputStream fos = null;
+        try {
+            String masterText = httpGetText(masterUrl, null);
+            if (masterText == null || masterText.isEmpty()) return false;
+
+            String[] mLines = masterText.split("\\r?\\n");
+            String pick480 = null;
+            String pick360 = null;
+            String pickFallback = null;
+            String pendingInf = null;
+            for (String raw : mLines) {
+                String line = raw.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    pendingInf = line;
+                    continue;
+                }
+                if (line.startsWith("#")) continue;
+                if (pendingInf != null) {
+                    if (pendingInf.contains("x480") && pick480 == null) pick480 = line;
+                    else if (pendingInf.contains("x360") && pick360 == null) pick360 = line;
+                    if (line.contains(".m3u8")) pickFallback = line;
+                    pendingInf = null;
+                } else if (line.contains(".m3u8")) {
+                    pickFallback = line;
+                }
+            }
+            String chosenRel = (pick480 != null) ? pick480 : ((pick360 != null) ? pick360 : pickFallback);
+            if (chosenRel == null || chosenRel.isEmpty()) return false;
+
+            String variantUrl = resolveRelativeUrl(masterUrl, chosenRel);
+            String variantText = httpGetText(variantUrl, null);
+            if (variantText == null || variantText.isEmpty()) return false;
+
+            String initRel = null;
+            List<String> segs = new ArrayList<>();
+            for (String raw : variantText.split("\\r?\\n")) {
+                String line = raw.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#EXT-X-MAP:")) {
+                    int idx = line.indexOf("URI=\"");
+                    if (idx >= 0) {
+                        int end = line.indexOf('"', idx + 5);
+                        if (end > idx + 5) initRel = line.substring(idx + 5, end);
+                    }
+                    continue;
+                }
+                if (line.startsWith("#")) continue;
+                if (segs.size() < 12) {
+                    segs.add(line);
+                }
+            }
+            if (initRel == null || segs.isEmpty()) return false;
+
+            long maxTotal = 12L * 1024L * 1024L;
+            byte[] initBytes = httpGetBytes(resolveRelativeUrl(variantUrl, initRel), 1024 * 1024);
+            if (initBytes == null || initBytes.length == 0) return false;
+
+            fos = new FileOutputStream(tmp);
+            fos.write(initBytes);
+            long total = initBytes.length;
+            int chunksWritten = 0;
+
+            for (String segRel : segs) {
+                long remaining = maxTotal - total;
+                if (remaining < 16_384L) break;
+                int cap = (int) Math.min(remaining, 4L * 1024L * 1024L);
+                byte[] segBytes = httpGetBytes(resolveRelativeUrl(variantUrl, segRel), cap);
+                if (segBytes == null || segBytes.length == 0) break;
+                fos.write(segBytes);
+                total += segBytes.length;
+                chunksWritten++;
+            }
+            fos.close();
+            fos = null;
+
+            if (chunksWritten == 0 || total < 50_000L) {
+                tmp.delete();
+                return false;
+            }
+            File target = new File(dir, baseName + ".mp4");
+            if (target.exists()) target.delete();
+            return tmp.renameTo(target);
+        } catch (Throwable t) {
+            Log.w(TAG, "Steam HLS trailer download failed: " + t.getMessage());
+            try { if (tmp.exists()) tmp.delete(); } catch (Throwable ignored) {}
+            return false;
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static boolean downloadSteamMovieToDir(JSONObject mv0, File dir) {
+        if (mv0 == null || dir == null) return false;
+        JSONObject mp4 = mv0.optJSONObject("mp4");
+        if (mp4 != null) {
+            String vu = mp4.optString("480", mp4.optString("max", ""));
+            if (!vu.isEmpty() && downloadVideoPublic(vu, dir, "video")) return true;
+        }
+        String hls = mv0.optString("hls_h264", "");
+        if (!hls.isEmpty()) {
+            return downloadSteamHlsVideo(hls, dir, "video");
+        }
+        return false;
     }
 
     public static boolean importLocalImage(Context ctx, String pkg, String slot, InputStream in) {
@@ -727,12 +889,9 @@ public class ArtworkScraper {
             if (movies == null || movies.length() == 0) return false;
             JSONObject mv0 = movies.optJSONObject(0);
             if (mv0 == null) return false;
-            JSONObject mp4 = mv0.optJSONObject("mp4");
-            String vu = (mp4 != null) ? mp4.optString("480", mp4.optString("max", "")) : "";
-            if (vu.isEmpty()) return false;
             File dir = ensurePkgDir(pkg);
             if (dir == null) return false;
-            return downloadVideoPublic(vu, dir, "video");
+            return downloadSteamMovieToDir(mv0, dir);
         } catch (Throwable t) {
             Log.w(TAG, "Steam trailer fetch failed for " + title + ": " + t.getMessage());
             return false;
@@ -941,10 +1100,8 @@ public class ArtworkScraper {
                                     JSONArray movies = data.optJSONArray("movies");
                                     if (movies != null && movies.length() > 0) {
                                         JSONObject mv0 = movies.optJSONObject(0);
-                                        if (mv0 != null) {
-                                            JSONObject mp4 = mv0.optJSONObject("mp4");
-                                            String vu = (mp4 != null) ? mp4.optString("480", mp4.optString("max", "")) : "";
-                                            if (!vu.isEmpty() && downloadVideoPublic(vu, dir, "video")) any = true;
+                                        if (mv0 != null && downloadSteamMovieToDir(mv0, dir)) {
+                                            any = true;
                                         }
                                     }
                                 }

@@ -107,11 +107,9 @@ public class RetroAchievementsClient {
     public static int getConsoleId(String tag, String romPath) {
         String t = (tag != null) ? tag.toLowerCase(Locale.US) : "";
         String p = (romPath != null) ? romPath.toLowerCase(Locale.US) : "";
-        if (t.contains("gamecube") || t.equals("gc")) return 16;
-        if (t.contains("dolphin") || t.contains("wii")) {
-            if (p.endsWith(".wbfs") || p.endsWith(".wad")) return 19;
-            return 16;
-        }
+        if (t.contains("gamecube") || t.equals("gc") || p.contains("/gc/") || p.contains("/gamecube/") || p.endsWith(".gcm")) return 16;
+        if (t.contains("wii") || p.contains("/wii/") || p.endsWith(".wbfs") || p.endsWith(".wad")) return 19;
+        if (t.contains("dolphin")) return 16;
         if (t.contains("psp") || t.contains("ppsspp")) return 41;
         if (t.contains("ps2") || t.contains("nethersx") || t.contains("aethersx")) return 21;
         if (t.contains("ps1") || t.contains("psx") || t.contains("duckstation")) return 12;
@@ -187,6 +185,8 @@ public class RetroAchievementsClient {
                     gameId = resolveGameId(appCtx, consoleId, title, key);
                     if (gameId <= 0 && consoleId == 16) {
                         gameId = resolveGameId(appCtx, 19, title, key);
+                    } else if (gameId <= 0 && consoleId == 19) {
+                        gameId = resolveGameId(appCtx, 16, title, key);
                     }
                     if (gameId > 0) {
                         sp.edit().putInt(KEY_GID_PREFIX + pkg, gameId).apply();

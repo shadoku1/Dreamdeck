@@ -33,7 +33,7 @@ public class OpenMetadataScraper {
 
     private static final String TAG = "OpenMeta";
     private static final int TIMEOUT_MS = 6000;
-    private static final String WIKI_UA = "DreamDeck/6.2 (https://github.com/shadoku1/Dreamdeck; Android Game Launcher)";
+    private static final String WIKI_UA = "DreamDeck/8.0 (https://github.com/shadoku1/Dreamdeck; Android Game Launcher)";
     private static final String PLAY_UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36";
 
     private static final Handler UI = new Handler(Looper.getMainLooper());

@@ -303,8 +303,8 @@ public class ExternalUpdateChecker {
             API_GITHUB_LATEST),
         TrackedApp.arrayApi(
             "dev.nxnative.android", "Banana Native",
-            "https://git.eden-emu.dev/api/v1/repos/moceure/BananaNative/releases?limit=1",
-            "https://git.eden-emu.dev/moceure/BananaNative/releases"),
+            "https://git.eden-emu.dev/api/v1/repos/Wick3dPhant0m/BananaNative/releases?limit=1",
+            "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases"),
 
         // --- Native Recomps & Decomp Ports ---
         TrackedApp.github("com.mhgu.recomp", "MHGU Native", "khorne-hub/gu-native"),
@@ -335,7 +335,12 @@ public class ExternalUpdateChecker {
             "dev.eden.eden_emulator", "Eden",
             "https://git.eden-emu.dev/api/v1/repos/eden-emu/eden/releases?limit=1",
             "https://git.eden-emu.dev/eden-emu/eden/releases"),
+        TrackedApp.arrayApi(
+            "dev.eden.eden_emulator.nightly", "Eden Nightly",
+            "https://git.eden-emu.dev/api/v1/repos/eden-emu/eden/releases?limit=1",
+            "https://git.eden-emu.dev/eden-emu/eden/releases"),
         TrackedApp.github("org.azahar_emu.azahar", "Azahar", "azahar-emu/azahar"),
+        TrackedApp.github("io.github.azaharplus.android", "AzaharPlus", "AzaharPlus/AzaharPlus"),
         TrackedApp.github("org.ppsspp.ppsspp", "PPSSPP", "hrydgard/ppsspp"),
         TrackedApp.github("org.ppsspp.ppssppgold", "PPSSPP Gold", "hrydgard/ppsspp"),
         TrackedApp.arrayApi(
@@ -343,11 +348,15 @@ public class ExternalUpdateChecker {
             "https://api.github.com/repos/stenzek/duckstation/releases?per_page=5",
             "https://github.com/stenzek/duckstation/releases"),
         TrackedApp.github("xyz.aethersx2.android", "NetherSX2", "Trixarian/NetherSX2-patch"),
+        TrackedApp.github("xyz.aethersx2.tturnip", "NetherSX2 Turnip", "Trixarian/NetherSX2-patch"),
+        TrackedApp.github("xyz.aethersx2.cturnip", "NetherSX2 Classic", "Trixarian/NetherSX2-patch"),
         TrackedApp.github("me.magnum.melonds", "melonDS", "rafaelvcaetano/melonDS-android"),
+        TrackedApp.github("me.magnum.melonds.nightly", "melonDS Nightly", "rafaelvcaetano/melonDS-android"),
         TrackedApp.github("com.flycast.emulator", "Flycast", "flyinghead/flycast"),
         TrackedApp.github("org.vita3k.emulator", "Vita3K", "Vita3K/Vita3K-Android"),
         TrackedApp.github("info.cemu.cemu", "Cemu", "SSimco/Cemu"),
         TrackedApp.github("com.retroarch.aarch64", "RetroArch", "libretro/RetroArch"),
+        TrackedApp.github("com.retroarch.ra32", "RetroArch 32-bit", "libretro/RetroArch"),
         TrackedApp.github("com.retroarch", "RetroArch", "libretro/RetroArch"),
         TrackedApp.github("com.winlator", "Winlator", "brunodev85/winlator"),
         TrackedApp.github("com.winlator.cmod", "Winlator CMod", "coffincolors/winlator"),
@@ -648,10 +657,11 @@ public class ExternalUpdateChecker {
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(TIMEOUT_MS);
             conn.setReadTimeout(TIMEOUT_MS);
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "DreamDeck/6.1");
+            conn.setRequestProperty("User-Agent", "DreamDeck/8.0");
             if (conn.getResponseCode() != 200) return null;
             InputStream is = conn.getInputStream();
             ByteArrayOutputStream baos = new ByteArrayOutputStream();

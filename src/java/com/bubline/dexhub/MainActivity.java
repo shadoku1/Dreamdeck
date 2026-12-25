@@ -1,5 +1,6 @@
 package com.bubline.dexhub;
 
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.ActivityOptions;
@@ -19,6 +20,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -267,6 +270,20 @@ public class MainActivity extends Activity {
     private FrameLayout bgStage;
     private ImageView bgViewA;
     private ImageView bgViewB;
+    private FrameLayout shellStage;
+    private boolean shellBlurred = false;
+    private ValueAnimator accentColorAnim;
+    private FrameLayout tabsWrap;
+    private View tabIndicator;
+    private ValueAnimator tabIndAnim;
+    private FrameLayout menuListWrap;
+    private View menuFocusPill;
+    private LinearLayout detailCard;
+    private ImageView detailHeroBannerIv;
+    private FrameLayout detailOptionsWrap;
+    private View detailFocusPill;
+    private LinearLayout searchCard;
+    private LinearLayout statsCard;
     private View scrimV;
     private View scrimL;
     private View ambientGlowOrb;
@@ -784,6 +801,8 @@ public class MainActivity extends Activity {
             } else if (wasStats) {
                 openStatsOverlay();
             }
+            shellBlurred = false;
+            syncOverlayBackdropBlur();
         }
     }
 
@@ -818,6 +837,14 @@ public class MainActivity extends Activity {
         }
         updateTelemetry();
         applyBackdropMode();
+        if (shellStage != null) {
+            shellStage.animate().cancel();
+            shellStage.setScaleX(1f);
+            shellStage.setScaleY(1f);
+            shellStage.setAlpha(1f);
+        }
+        shellBlurred = false;
+        syncOverlayBackdropBlur();
         startPulseAnimator();
         ExternalUpdateChecker.checkAllInstalledAsync(this, false, (c, u) -> {
             refreshCurrentHeroMeta();
@@ -1460,25 +1487,143 @@ public class MainActivity extends Activity {
 
     private Drawable makeDrawerBg() {
         GradientDrawable edge = new GradientDrawable();
-        edge.setColor(Color.parseColor("#FF2A3748"));
-        GradientDrawable fill = new GradientDrawable();
-        fill.setColor(Color.parseColor("#F5141B24"));
+        edge.setColor(Color.parseColor("#38FFFFFF"));
+        GradientDrawable fill = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#D80D1521"), Color.parseColor("#E8080D16") }
+        );
         LayerDrawable ld = new LayerDrawable(new Drawable[] { edge, fill });
         ld.setLayerInset(1, dp(1), 0, 0, 0);
         return ld;
     }
 
     private Drawable makeActiveTabBg() {
-        GradientDrawable line = new GradientDrawable();
-        line.setColor(currentAccentColor);
         GradientDrawable fill = new GradientDrawable();
-        int tintAlpha = Color.argb(36, Color.red(currentAccentColor), Color.green(currentAccentColor), Color.blue(currentAccentColor));
+        int tintAlpha = Color.argb(34, Color.red(currentAccentColor), Color.green(currentAccentColor), Color.blue(currentAccentColor));
         fill.setColor(tintAlpha);
-        fill.setCornerRadius(dp(4));
-        LayerDrawable ld = new LayerDrawable(new Drawable[] { fill, line });
-        ld.setLayerGravity(1, Gravity.BOTTOM);
-        ld.setLayerHeight(1, dp(3));
-        return ld;
+        fill.setCornerRadius(dp(6));
+        return fill;
+    }
+
+    private void syncOverlayBackdropBlur() {
+        if (shellStage == null) return;
+        boolean anyOpen = menuOpen || wpOpen || detailOpen || artOpen || mediaOpen || searchOpen || statsOpen;
+        boolean wantBlur = anyOpen && !(menuOpen && menuScreen == MENU_DISPLAY) && !wpOpen;
+        if (wantBlur == shellBlurred) return;
+        shellBlurred = wantBlur;
+        shellStage.animate().cancel();
+        if (wantBlur) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                shellStage.setRenderEffect(RenderEffect.createBlurEffect(dp(14), dp(14), Shader.TileMode.CLAMP));
+            }
+            shellStage.animate().scaleX(0.965f).scaleY(0.965f)
+                .setDuration(220L).setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        } else {
+            if (Build.VERSION.SDK_INT >= 31) {
+                shellStage.setRenderEffect(null);
+            }
+            shellStage.animate().scaleX(1f).scaleY(1f)
+                .setDuration(200L).setInterpolator(new DecelerateInterpolator(2f)).start();
+        }
+    }
+
+    private void animateFocusPill(final View pill, final View row, final boolean snap) {
+        if (pill == null) return;
+        if (row == null) {
+            pill.setVisibility(View.GONE);
+            return;
+        }
+        Runnable apply = () -> {
+            int h = row.getHeight();
+            if (h <= 0) return;
+            ViewGroup.LayoutParams lp = pill.getLayoutParams();
+            if (lp != null && lp.height != h) {
+                lp.height = h;
+                pill.setLayoutParams(lp);
+            }
+            pill.setVisibility(View.VISIBLE);
+            float ty = row.getTop();
+            pill.animate().cancel();
+            if (snap || pill.getAlpha() < 0.05f) {
+                pill.setTranslationY(ty);
+                pill.setAlpha(1f);
+            } else {
+                pill.animate().translationY(ty).setDuration(170L)
+                    .setInterpolator(new DecelerateInterpolator(2.4f)).start();
+            }
+        };
+        if (row.getHeight() > 0) apply.run();
+        else row.post(apply);
+    }
+
+    private void moveTabIndicator(boolean snap) {
+        if (tabIndicator == null) return;
+        final TextView active = (activeTab == TAB_GAMES) ? tabGamesView
+            : (activeTab == TAB_FAVORITES ? tabFavView : tabAppsView);
+        if (active == null || active.getVisibility() != View.VISIBLE) {
+            tabIndicator.setVisibility(View.GONE);
+            return;
+        }
+        tabIndicator.setBackground(roundBg(currentAccentColor, 2, 0, 0));
+        Runnable apply = () -> {
+            int w = active.getWidth();
+            if (w <= 0) return;
+            int targetX = active.getLeft() + dp(6);
+            int targetW = Math.max(dp(16), w - dp(12));
+            tabIndicator.setVisibility(View.VISIBLE);
+            if (tabIndAnim != null) tabIndAnim.cancel();
+            if (snap) {
+                tabIndicator.setTranslationX(targetX);
+                ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
+                if (lp != null && lp.width != targetW) {
+                    lp.width = targetW;
+                    tabIndicator.setLayoutParams(lp);
+                }
+            } else {
+                final float startX = tabIndicator.getTranslationX();
+                final int startW = Math.max(dp(16), tabIndicator.getWidth());
+                tabIndAnim = ValueAnimator.ofFloat(0f, 1f);
+                tabIndAnim.setDuration(210L);
+                tabIndAnim.setInterpolator(new DecelerateInterpolator(2.2f));
+                tabIndAnim.addUpdateListener(a -> {
+                    float f = (Float) a.getAnimatedValue();
+                    tabIndicator.setTranslationX(startX + (targetX - startX) * f);
+                    ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
+                    int nw = Math.round(startW + (targetW - startW) * f);
+                    if (lp != null && lp.width != nw) {
+                        lp.width = nw;
+                        tabIndicator.setLayoutParams(lp);
+                    }
+                });
+                tabIndAnim.start();
+            }
+        };
+        if (active.getWidth() > 0) apply.run();
+        else active.post(apply);
+    }
+
+    private void attachPressFeedback(final View v) {
+        if (v == null) return;
+        v.setOnTouchListener((view, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                view.animate().cancel();
+                view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80L)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                view.animate().cancel();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(120L)
+                    .setInterpolator(new OvershootInterpolator(1.2f)).start();
+            }
+            return false;
+        });
+    }
+
+    private void playLaunchZoomEffect() {
+        if (shellStage == null) return;
+        shellStage.animate().cancel();
+        shellStage.animate().scaleX(1.04f).scaleY(1.04f).alpha(0.35f)
+            .setDuration(180L).setInterpolator(new DecelerateInterpolator(1.8f)).start();
     }
 
     private TextView makeBumperBadge(String label) {
@@ -1488,7 +1633,7 @@ public class MainActivity extends Activity {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9 : 10);
         tv.setPadding(dp(isCompact ? 5 : 7), dp(isCompact ? 2 : 3), dp(isCompact ? 5 : 7), dp(isCompact ? 2 : 3));
-        tv.setBackground(roundBg(Color.parseColor("#FF1F2A38"), 4, COL_STEAM_HAIRLINE, 1));
+        tv.setBackground(roundBg(Color.parseColor("#8C121B28"), 6, Color.parseColor("#2AFFFFFF"), 1));
         return tv;
     }
 
@@ -1500,18 +1645,25 @@ public class MainActivity extends Activity {
         rootLayout.setFocusableInTouchMode(false);
         rootLayout.setDefaultFocusHighlightEnabled(false);
 
+        // GPU-blurrable shell stage holding all content beneath modal overlays
+        shellStage = new FrameLayout(this);
+        shellStage.setClipChildren(false);
+        shellBlurred = false;
+        rootLayout.addView(shellStage, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         // Layer 0: SteamOS slate gradient backdrop
         View baseGrad = new View(this);
         baseGrad.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] { Color.parseColor("#0E141B"), Color.parseColor("#151D27"), Color.parseColor("#0B1016") }
         ));
-        rootLayout.addView(baseGrad, new FrameLayout.LayoutParams(
+        shellStage.addView(baseGrad, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 1: Cross-fading hero wallpapers inside a dedicated GPU-layered Ken Burns stage
         bgStage = new FrameLayout(this);
-        rootLayout.addView(bgStage, new FrameLayout.LayoutParams(
+        shellStage.addView(bgStage, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         bgViewA = new ImageView(this);
@@ -1529,7 +1681,7 @@ public class MainActivity extends Activity {
         // Layer 1.5: Seamless 60 FPS PS3 XMB Wave Noir (OpenGL ES 2.0)
         liveBackdrop = new LiveBackdropView(this);
         liveBackdrop.setThemePreset(DeXAutoService.getXmbTheme(this));
-        rootLayout.addView(liveBackdrop, new FrameLayout.LayoutParams(
+        shellStage.addView(liveBackdrop, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 1.6: Full-screen hardware-decoded looping video wallpaper (offline single-file cache)
@@ -1540,15 +1692,15 @@ public class MainActivity extends Activity {
             Toast.makeText(MainActivity.this, "Video wallpaper error — switched to XMB Wave", Toast.LENGTH_SHORT).show();
             applyBackdropMode();
         });
-        rootLayout.addView(videoBackdrop, new FrameLayout.LayoutParams(
+        shellStage.addView(videoBackdrop, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Layer 1.7: Muted hover preview snap trailer (fades in after 1.5s on focused game)
+        // Layer 1.7: Muted hover preview snap trailer (fades in after 5s on focused game)
         previewVideoView = new VideoWallpaperView(this);
         previewVideoView.setVisibility(View.GONE);
         previewVideoView.setAlpha(0f);
         previewVideoView.setOnVideoErrorListener(this::stopPreviewVideo);
-        rootLayout.addView(previewVideoView, new FrameLayout.LayoutParams(
+        shellStage.addView(previewVideoView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 2: Obsidian dark scrim (tuned softly in LIVE mode so PS3 XMB Wave Noir stays vivid)
@@ -1562,7 +1714,7 @@ public class MainActivity extends Activity {
                 Color.parseColor("#CC000000")
             }
         ));
-        rootLayout.addView(scrimV, new FrameLayout.LayoutParams(
+        shellStage.addView(scrimV, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         scrimL = new View(this);
@@ -1574,38 +1726,41 @@ public class MainActivity extends Activity {
                 Color.parseColor("#000E141B")
             }
         ));
-        rootLayout.addView(scrimL, new FrameLayout.LayoutParams(
+        shellStage.addView(scrimL, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Layer 2.5: Subtle Steam Blue atmospheric wash
+        // Layer 2.5: Subtle dynamic atmospheric wash
         ambientGlowOrb = new View(this);
         ambientGlowOrb.setBackground(makeGlowOrb(COL_STEAM_BLUE));
         ambientGlowOrb.setAlpha(0.22f);
         FrameLayout.LayoutParams orbLp = new FrameLayout.LayoutParams(
             dp(isCompact ? 560 : 980), dp(isCompact ? 340 : 580));
         orbLp.gravity = Gravity.CENTER;
-        rootLayout.addView(ambientGlowOrb, orbLp);
+        shellStage.addView(ambientGlowOrb, orbLp);
 
         topAccentBar = new View(this);
         topAccentBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             new int[] { Color.TRANSPARENT, COL_STEAM_BLUE, Color.TRANSPARENT }
         ));
-        rootLayout.addView(topAccentBar, new FrameLayout.LayoutParams(
+        shellStage.addView(topAccentBar, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
-        // Layer 3: Edge-to-edge SteamOS shell
+        // Layer 3: Edge-to-edge Obsidian Glass shell
         mainCol = new LinearLayout(this);
         mainCol.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.addView(mainCol, new FrameLayout.LayoutParams(
+        shellStage.addView(mainCol, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // --- TOP HEADER BAR ---
+        // --- FLOATING TRANSLUCENT TOP HEADER ---
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(isCompact ? 16 : 36), 0, dp(isCompact ? 16 : 36), 0);
-        topBar.setBackgroundColor(Color.parseColor("#D80B1016"));
+        topBar.setBackground(new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#CC070B12"), Color.parseColor("#66070B12"), Color.parseColor("#00070B12") }
+        ));
         mainCol.addView(topBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(topBarHDp)));
 
@@ -1616,7 +1771,7 @@ public class MainActivity extends Activity {
         brandView.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 12.5f);
         brandView.setLetterSpacing(isNarrow ? 0.10f : 0.14f);
         brandView.setPadding(dp(isCompact ? 8 : 12), dp(isCompact ? 4 : 6), dp(isCompact ? 8 : 12), dp(isCompact ? 4 : 6));
-        brandView.setBackground(roundBg(COL_STEAM_BLUE, 4, 0, 0));
+        brandView.setBackground(roundBg(COL_STEAM_BLUE, 6, Color.parseColor("#44FFFFFF"), 1));
         topBar.addView(brandView);
 
         topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(isCompact ? 8 : 16), 1));
@@ -1625,17 +1780,33 @@ public class MainActivity extends Activity {
         topBar.addView(l1Badge);
         if (!isNarrow) topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
 
+        tabsWrap = new FrameLayout(this);
+        LinearLayout tabsRow = new LinearLayout(this);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setGravity(Gravity.CENTER_VERTICAL);
+
         tabGamesView = makeTabPill("GAMES", TAB_GAMES);
-        topBar.addView(tabGamesView);
+        tabsRow.addView(tabGamesView);
 
         tabFavSpacer = new View(this);
-        topBar.addView(tabFavSpacer, new LinearLayout.LayoutParams(dp(4), 1));
+        tabsRow.addView(tabFavSpacer, new LinearLayout.LayoutParams(dp(4), 1));
         tabFavView = makeTabPill(isNarrow ? "FAV" : "FAVORITES", TAB_FAVORITES);
-        topBar.addView(tabFavView);
+        tabsRow.addView(tabFavView);
 
-        topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+        tabsRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
         tabAppsView = makeTabPill("APPS", TAB_ALL_APPS);
-        topBar.addView(tabAppsView);
+        tabsRow.addView(tabAppsView);
+
+        tabsWrap.addView(tabsRow, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tabIndicator = new View(this);
+        tabIndicator.setBackground(roundBg(currentAccentColor, 2, 0, 0));
+        FrameLayout.LayoutParams tiLp = new FrameLayout.LayoutParams(dp(40), dp(3));
+        tiLp.gravity = Gravity.BOTTOM | Gravity.START;
+        tabsWrap.addView(tabIndicator, tiLp);
+        topBar.addView(tabsWrap, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (!isNarrow) topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         r1Badge = makeBumperBadge("RB");
@@ -1646,7 +1817,7 @@ public class MainActivity extends Activity {
 
         guestBadge = makeTelemetryPill("GUEST");
         guestBadge.setTextColor(COL_AMBER);
-        guestBadge.setBackground(roundBg(Color.parseColor("#FF2A2112"), 4, Color.parseColor("#99FBBF24"), 1));
+        guestBadge.setBackground(roundBg(Color.parseColor("#B82A2112"), 6, Color.parseColor("#99FBBF24"), 1));
         guestBadge.setVisibility(GuestModeManager.isActive(this) ? View.VISIBLE : View.GONE);
         topBar.addView(guestBadge);
         topBar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
@@ -1683,7 +1854,7 @@ public class MainActivity extends Activity {
         topBar.addView(clockView);
 
         View topHairline = new View(this);
-        topHairline.setBackgroundColor(COL_STEAM_HAIRLINE);
+        topHairline.setBackgroundColor(Color.parseColor("#1AFFFFFF"));
         mainCol.addView(topHairline, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
@@ -1754,6 +1925,8 @@ public class MainActivity extends Activity {
         // --- HORIZONTAL STEAM CAPSULE CAROUSEL ---
         carouselScroll = new HorizontalScrollView(this);
         carouselScroll.setHorizontalScrollBarEnabled(false);
+        carouselScroll.setHorizontalFadingEdgeEnabled(true);
+        carouselScroll.setFadingEdgeLength(dp(isCompact ? 24 : 44));
         carouselScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         carouselScroll.setClipToPadding(false);
         carouselScroll.setClipChildren(false);
@@ -1795,6 +1968,8 @@ public class MainActivity extends Activity {
 
         verticalScroll = new ScrollView(this);
         verticalScroll.setVerticalScrollBarEnabled(false);
+        verticalScroll.setVerticalFadingEdgeEnabled(true);
+        verticalScroll.setFadingEdgeLength(dp(isCompact ? 34 : 56));
         verticalScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         verticalScroll.setClipChildren(false);
         verticalScroll.setClipToPadding(false);
@@ -1922,6 +2097,7 @@ public class MainActivity extends Activity {
         playBtnView.setPadding(dp(playPadXDp), dp(isCompact ? 8 : 13), dp(playPadXDp), dp(isCompact ? 8 : 13));
         playBtnView.setElevation(dp(8));
         playBtnView.setBackground(makeSteamPlayBg());
+        attachPressFeedback(playBtnView);
         playBtnView.setOnClickListener(v -> launchSelected());
         LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1932,9 +2108,9 @@ public class MainActivity extends Activity {
         carouselBotSpacer = new View(this);
         contentCol.addView(carouselBotSpacer, new LinearLayout.LayoutParams(1, 0, isCompact ? 0.45f : 0.65f));
 
-        // --- BOTTOM FOOTER BAR ---
+        // --- FLOATING TRANSLUCENT BOTTOM FOOTER ---
         View botHairline = new View(this);
-        botHairline.setBackgroundColor(COL_STEAM_HAIRLINE);
+        botHairline.setBackgroundColor(Color.parseColor("#1AFFFFFF"));
         mainCol.addView(botHairline, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
@@ -1942,7 +2118,10 @@ public class MainActivity extends Activity {
         footerBar.setOrientation(LinearLayout.HORIZONTAL);
         footerBar.setGravity(Gravity.CENTER_VERTICAL);
         footerBar.setPadding(dp(isCompact ? 16 : 36), 0, dp(isCompact ? 16 : 36), 0);
-        footerBar.setBackgroundColor(Color.parseColor("#EB0A0F15"));
+        footerBar.setBackground(new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#00070B12"), Color.parseColor("#80070B12"), Color.parseColor("#D8070B12") }
+        ));
         mainCol.addView(footerBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(footerHDp)));
 
@@ -1953,7 +2132,8 @@ public class MainActivity extends Activity {
         footerMenuChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 12);
         footerMenuChip.setLetterSpacing(0.06f);
         footerMenuChip.setPadding(dp(isCompact ? 8 : 12), dp(isCompact ? 4 : 6), dp(isCompact ? 8 : 12), dp(isCompact ? 4 : 6));
-        footerMenuChip.setBackground(roundBg(Color.parseColor("#FF1E2733"), 4, Color.parseColor("#FF334155"), 1));
+        footerMenuChip.setBackground(roundBg(Color.parseColor("#8C121B28"), 6, Color.parseColor("#2AFFFFFF"), 1));
+        attachPressFeedback(footerMenuChip);
         footerMenuChip.setOnClickListener(v -> toggleQuickMenu());
         footerBar.addView(footerMenuChip);
 
@@ -2189,7 +2369,7 @@ public class MainActivity extends Activity {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 11.5f);
         tv.setPadding(dp(isCompact ? 7 : 11), dp(isCompact ? 3 : 5), dp(isCompact ? 7 : 11), dp(isCompact ? 3 : 5));
-        tv.setBackground(roundBg(Color.parseColor("#FF18202B"), 4, COL_PANEL_BORDER, 1));
+        tv.setBackground(roundBg(Color.parseColor("#8C121B28"), 6, Color.parseColor("#2AFFFFFF"), 1));
         return tv;
     }
 
@@ -2217,6 +2397,7 @@ public class MainActivity extends Activity {
 
         tabAppsView.setTextColor(activeTab == TAB_ALL_APPS ? COL_TEXT : COL_MUTED);
         tabAppsView.setBackground(activeTab == TAB_ALL_APPS ? makeActiveTabBg() : null);
+        moveTabIndicator(false);
 
         if (shelfHeaderView != null) {
             if (activeTab == TAB_GAMES) {
@@ -2239,7 +2420,7 @@ public class MainActivity extends Activity {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 8.5f : 10f);
         tv.setLetterSpacing(0.08f);
         tv.setPadding(dp(isCompact ? 7 : 9), dp(isCompact ? 2 : 3), dp(isCompact ? 7 : 9), dp(isCompact ? 2 : 3));
-        tv.setBackground(roundBg(Color.parseColor("#B8141E2B"), 4, COL_STEAM_HAIRLINE, 1));
+        tv.setBackground(roundBg(Color.parseColor("#8C121B28"), 6, Color.parseColor("#2AFFFFFF"), 1));
         tv.setFocusable(false);
         tv.setFocusableInTouchMode(false);
         tv.setDefaultFocusHighlightEnabled(false);
@@ -2454,7 +2635,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildQuickMenu() {
         FrameLayout backdrop = new FrameLayout(this);
-        backdrop.setBackgroundColor(Color.parseColor("#4406090E"));
+        backdrop.setBackgroundColor(Color.parseColor("#2E06090E"));
         backdrop.setFocusable(false);
         backdrop.setFocusableInTouchMode(false);
         backdrop.setOnClickListener(v -> closeQuickMenu());
@@ -2482,7 +2663,8 @@ public class MainActivity extends Activity {
                 menuScreen = MENU_ROOT;
                 menuIndex = menuRootIndex;
                 playSfx(sfxMenuBackId, 0.45f, 1.0f);
-                renderMenuScreen();
+                renderMenuScreen(-1);
+                syncOverlayBackdropBlur();
             }
         });
         menuCard.addView(menuTitleView);
@@ -2518,13 +2700,24 @@ public class MainActivity extends Activity {
         divLp.bottomMargin = dp(isCompact ? 8 : 12);
         menuCard.addView(divider, divLp);
 
-        // ScrollView for organized root menu & submenus
+        // ScrollView for organized root menu & submenus with sliding focus pill
         menuScroll = new ScrollView(this);
         menuScroll.setVerticalScrollBarEnabled(false);
+        menuScroll.setVerticalFadingEdgeEnabled(true);
+        menuScroll.setFadingEdgeLength(dp(22));
         menuScroll.setFocusable(false);
+        menuListWrap = new FrameLayout(this);
+        menuListWrap.setClipChildren(false);
+        menuFocusPill = new View(this);
+        menuFocusPill.setBackground(roundBg(COL_TEXT, 8, 0, 0));
+        menuFocusPill.setVisibility(View.GONE);
+        menuListWrap.addView(menuFocusPill, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         menuListCol = new LinearLayout(this);
         menuListCol.setOrientation(LinearLayout.VERTICAL);
-        menuScroll.addView(menuListCol, new FrameLayout.LayoutParams(
+        menuListWrap.addView(menuListCol, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        menuScroll.addView(menuListWrap, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         menuCard.addView(menuScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -2711,10 +2904,14 @@ public class MainActivity extends Activity {
     }
 
     private void renderMenuScreen() {
+        renderMenuScreen(0);
+    }
+
+    private void renderMenuScreen(int slideDir) {
         if (menuListCol == null) return;
         if (menuOverlay != null) {
             menuOverlay.setBackgroundColor(Color.parseColor(
-                menuScreen == MENU_DISPLAY ? "#1806090E" : "#4406090E"));
+                menuScreen == MENU_DISPLAY ? "#1006090E" : "#2E06090E"));
         }
         buildMenuEntries();
         if (menuIndex >= menuEntries.size()) menuIndex = 0;
@@ -2724,6 +2921,7 @@ public class MainActivity extends Activity {
         menuRows.clear();
         menuLabels.clear();
         menuBadges.clear();
+        if (menuFocusPill != null) menuFocusPill.setVisibility(View.GONE);
 
         for (int i = 0; i < menuEntries.size(); i++) {
             final int idx = i;
@@ -2764,9 +2962,16 @@ public class MainActivity extends Activity {
             menuLabels.add(lbl);
             menuBadges.add(badge);
         }
-        updateMenuVisuals();
+        updateMenuVisuals(true);
         if (menuScroll != null) {
             menuScroll.post(() -> menuScroll.scrollTo(0, 0));
+        }
+        if (slideDir != 0 && menuListWrap != null) {
+            menuListWrap.animate().cancel();
+            menuListWrap.setTranslationX(slideDir * dp(28));
+            menuListWrap.setAlpha(0f);
+            menuListWrap.animate().translationX(0f).alpha(1f)
+                .setDuration(190L).setInterpolator(new DecelerateInterpolator(2.2f)).start();
         }
     }
 
@@ -2799,9 +3004,13 @@ public class MainActivity extends Activity {
     }
 
     private void updateMenuVisuals() {
+        updateMenuVisuals(false);
+    }
+
+    private void updateMenuVisuals(boolean snapPill) {
         buildMenuEntries();
         if (menuRows.size() != menuEntries.size()) {
-            renderMenuScreen();
+            renderMenuScreen(0);
             return;
         }
         for (int i = 0; i < menuRows.size(); i++) {
@@ -2813,9 +3022,14 @@ public class MainActivity extends Activity {
             lbl.setText(me.label);
             lbl.setTextColor(sel ? COL_BG_DARK : Color.parseColor("#DCE3EC"));
             row.setBackground(sel
-                ? roundBg(COL_TEXT, 6, 0, 0)
-                : roundBg(Color.parseColor("#FF1C2532"), 6, Color.parseColor("#FF2A3544"), 1));
+                ? null
+                : roundBg(Color.parseColor("#7A182230"), 8, Color.parseColor("#22FFFFFF"), 1));
             stylePill(badge, me.active, me.pillOn, me.pillOff, sel);
+        }
+        if (menuIndex >= 0 && menuIndex < menuRows.size()) {
+            animateFocusPill(menuFocusPill, menuRows.get(menuIndex), snapPill);
+        } else if (menuFocusPill != null) {
+            menuFocusPill.setVisibility(View.GONE);
         }
 
         if (menuScroll != null && menuIndex >= 0 && menuIndex < menuRows.size()) {
@@ -2839,14 +3053,17 @@ public class MainActivity extends Activity {
             menuIndex = 0;
             menuRootIndex = 0;
             updateTelemetry();
-            renderMenuScreen();
+            renderMenuScreen(0);
+            syncOverlayBackdropBlur();
             playSfx(sfxMenuOpenId, 0.52f, 1.0f);
+            menuOverlay.animate().cancel();
+            menuCard.animate().cancel();
             menuOverlay.setAlpha(0f);
             menuCard.setTranslationX(dp(48));
             menuOverlay.setVisibility(View.VISIBLE);
-            menuOverlay.animate().alpha(1f).setDuration(160).start();
-            menuCard.animate().translationX(0f).setDuration(200)
-                .setInterpolator(new DecelerateInterpolator()).start();
+            menuOverlay.animate().alpha(1f).setDuration(190).start();
+            menuCard.animate().translationX(0f).setDuration(230)
+                .setInterpolator(new DecelerateInterpolator(2.2f)).start();
         }
     }
 
@@ -2860,7 +3077,20 @@ public class MainActivity extends Activity {
         }
         menuOpen = false;
         menuScreen = MENU_ROOT;
-        menuOverlay.setVisibility(View.GONE);
+        syncOverlayBackdropBlur();
+        if (menuOverlay == null) return;
+        menuOverlay.animate().cancel();
+        menuCard.animate().cancel();
+        if (playSound && menuOverlay.getVisibility() == View.VISIBLE) {
+            menuCard.animate().translationX(dp(44)).setDuration(150L)
+                .setInterpolator(new DecelerateInterpolator()).start();
+            menuOverlay.animate().alpha(0f).setDuration(150L)
+                .withEndAction(() -> {
+                    if (!menuOpen && menuOverlay != null) menuOverlay.setVisibility(View.GONE);
+                }).start();
+        } else {
+            menuOverlay.setVisibility(View.GONE);
+        }
     }
 
     private void navigateMenuBack() {
@@ -2868,7 +3098,8 @@ public class MainActivity extends Activity {
             menuScreen = MENU_ROOT;
             menuIndex = menuRootIndex;
             playSfx(sfxMenuBackId, 0.45f, 1.0f);
-            renderMenuScreen();
+            renderMenuScreen(-1);
+            syncOverlayBackdropBlur();
         } else {
             closeQuickMenu();
         }
@@ -2879,7 +3110,8 @@ public class MainActivity extends Activity {
         menuScreen = screen;
         menuIndex = 0;
         playSfx(sfxTabId, 0.45f, 1.04f);
-        renderMenuScreen();
+        renderMenuScreen(1);
+        syncOverlayBackdropBlur();
     }
 
     private void executeMenuItem(int idx) {
@@ -4963,7 +5195,25 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void applyAccentColor(int color) {
+    private void applyAccentColor(int targetColor) {
+        if (accentColorAnim != null) accentColorAnim.cancel();
+        if (targetColor == currentAccentColor) {
+            applyAccentColorImmediate(targetColor);
+            return;
+        }
+        final int startColor = currentAccentColor;
+        final ArgbEvaluator eval = new ArgbEvaluator();
+        accentColorAnim = ValueAnimator.ofFloat(0f, 1f);
+        accentColorAnim.setDuration(300L);
+        accentColorAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+        accentColorAnim.addUpdateListener(a -> {
+            int c = (Integer) eval.evaluate((Float) a.getAnimatedValue(), startColor, targetColor);
+            applyAccentColorImmediate(c);
+        });
+        accentColorAnim.start();
+    }
+
+    private void applyAccentColorImmediate(int color) {
         currentAccentColor = color;
         if (ambientGlowOrb != null) {
             ambientGlowOrb.setBackground(makeGlowOrb(color));
@@ -4977,6 +5227,9 @@ public class MainActivity extends Activity {
         }
         if (liveBackdrop != null) {
             liveBackdrop.setAccentColor(color);
+        }
+        if (tabIndicator != null) {
+            tabIndicator.setBackground(roundBg(color, 2, 0, 0));
         }
         updateTabVisuals();
         updateDots();
@@ -5115,6 +5368,7 @@ public class MainActivity extends Activity {
                         DeXAutoService.armGameFullscreen(e.emulatorPkg, d.getDisplayId());
                     }
                 }
+                playLaunchZoomEffect();
                 startActivity(intent, opts.toBundle());
             } catch (Throwable t) {
                 restorePerGameOverrides();
@@ -5145,6 +5399,7 @@ public class MainActivity extends Activity {
                     DeXAutoService.armGameFullscreen(pkg, d.getDisplayId());
                 }
             }
+            playLaunchZoomEffect();
             startActivity(intent, opts.toBundle());
         } catch (Throwable t) {
             Toast.makeText(this, "Launch error: " + t.getMessage(), Toast.LENGTH_LONG).show();
@@ -5364,6 +5619,7 @@ public class MainActivity extends Activity {
         playSfx(sfxMenuOpenId, 0.52f, 1.0f);
         wpOverlay.setAlpha(0f);
         wpOverlay.setVisibility(View.VISIBLE);
+        syncOverlayBackdropBlur();
         wpOverlay.animate().alpha(1f).setDuration(180).start();
         fetchWallpaperCategory(wpCatIndex);
     }
@@ -5393,11 +5649,12 @@ public class MainActivity extends Activity {
             menuRootIndex = wpReturnRootIndex;
             menuIndex = wpReturnIndex;
             updateTelemetry();
-            renderMenuScreen();
+            renderMenuScreen(-1);
             menuOverlay.setAlpha(1f);
             menuCard.setTranslationX(0f);
             menuOverlay.setVisibility(View.VISIBLE);
         }
+        syncOverlayBackdropBlur();
     }
 
     private void updateWallpaperStatusLine() {
@@ -5911,6 +6168,7 @@ public class MainActivity extends Activity {
                             playSfx(sfxMenuBackId, 0.45f, 1.0f);
                             renderDetailOptions();
                             updateDetailOptionFocus(true);
+                            slideDetailOptionsWrap(-1);
                         } else {
                             closeGameDetails();
                         }
@@ -6256,55 +6514,111 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildGameDetailsOverlay() {
         FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(Color.parseColor("#E806090F"));
+        overlay.setBackgroundColor(Color.parseColor("#9905080E"));
         overlay.setClickable(true);
         overlay.setFocusable(false);
         overlay.setDefaultFocusHighlightEnabled(false);
         overlay.setOnClickListener(v -> closeGameDetails());
 
         LinearLayout card = new LinearLayout(this);
+        detailCard = card;
         card.setOrientation(LinearLayout.VERTICAL);
         card.setClickable(true);
         card.setFocusable(false);
         card.setDefaultFocusHighlightEnabled(false);
-        card.setBackground(roundBg(Color.parseColor("#F5101721"), 14, COL_STEAM_HAIRLINE, 1));
-        int pad = dp(isCompact ? 16 : 26);
+        card.setBackground(roundBg(Color.parseColor("#DC0E1520"), 16, Color.parseColor("#38FFFFFF"), 1));
+        card.setElevation(dp(24));
+        int pad = dp(isCompact ? 14 : 24);
         card.setPadding(pad, pad, pad, pad);
 
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-            isCompact ? ViewGroup.LayoutParams.MATCH_PARENT : dp(860),
+            isCompact ? ViewGroup.LayoutParams.MATCH_PARENT : dp(880),
             ViewGroup.LayoutParams.MATCH_PARENT);
         clp.gravity = Gravity.CENTER;
-        int m = dp(isCompact ? 12 : 28);
+        int m = dp(isCompact ? 10 : 24);
         clp.setMargins(m, m, m, m);
         overlay.addView(card, clp);
+
+        // Cinematic hero-banner header container (cover + blended backdrop + full-width action row in portrait)
+        final int hdrRad = dp(12);
+        final LinearLayout headerContent = new LinearLayout(this);
+        FrameLayout headerBox = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                measureChildWithMargins(headerContent, widthMeasureSpec, 0, heightMeasureSpec, 0);
+                int w = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY
+                    ? MeasureSpec.getSize(widthMeasureSpec) : headerContent.getMeasuredWidth();
+                int h = headerContent.getMeasuredHeight();
+                int exactW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY);
+                int exactH = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY);
+                for (int i = 0; i < getChildCount(); i++) {
+                    View c = getChildAt(i);
+                    if (c != headerContent && c.getVisibility() != View.GONE) {
+                        c.measure(exactW, exactH);
+                    }
+                }
+                setMeasuredDimension(w, h);
+            }
+        };
+        headerBox.setBackground(roundBg(Color.parseColor("#FF121A26"), 12, Color.parseColor("#28FFFFFF"), 1));
+        headerBox.setClipToOutline(true);
+        headerBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), hdrRad);
+            }
+        });
+        card.addView(headerBox, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        detailHeroBannerIv = new ImageView(this);
+        detailHeroBannerIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        detailHeroBannerIv.setAlpha(0.42f);
+        detailHeroBannerIv.setVisibility(View.GONE);
+        headerBox.addView(detailHeroBannerIv, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View hdrScrim = new View(this);
+        hdrScrim.setBackground(new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#38101721"), Color.parseColor("#E80E1520") }
+        ));
+        headerBox.addView(hdrScrim, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        headerContent.setOrientation(LinearLayout.VERTICAL);
+        int hPad = dp(isCompact ? 12 : 16);
+        headerContent.setPadding(hPad, hPad, hPad, hPad);
+        headerBox.addView(headerContent, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Top header row: Cover thumbnail + info + close
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.TOP);
-        card.addView(top, new LinearLayout.LayoutParams(
+        headerContent.addView(top, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         detailCoverIv = new ImageView(this);
         detailCoverIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        detailCoverIv.setBackground(roundBg(Color.parseColor("#FF182230"), 8, COL_STEAM_HAIRLINE, 1));
+        detailCoverIv.setBackground(roundBg(Color.parseColor("#FF182230"), 8, Color.parseColor("#33FFFFFF"), 1));
         detailCoverIv.setClipToOutline(true);
         top.addView(detailCoverIv, new LinearLayout.LayoutParams(
-            dp(isCompact ? 92 : 138), dp(isCompact ? 132 : 196)));
+            dp(isCompact ? 86 : 128), dp(isCompact ? 124 : 182)));
 
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        icLp.leftMargin = dp(isCompact ? 14 : 22);
+        icLp.leftMargin = dp(isCompact ? 12 : 20);
         top.addView(infoCol, icLp);
 
         detailTitleTv = new TextView(this);
         detailTitleTv.setTextColor(COL_TEXT);
         detailTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
-        detailTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 18 : 26);
+        detailTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 18 : 25);
         detailTitleTv.setMaxLines(2);
         detailTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        detailTitleTv.setShadowLayer(10f, 0f, 2f, Color.parseColor("#CC000000"));
         infoCol.addView(detailTitleTv);
 
         detailMetaTv = new TextView(this);
@@ -6314,18 +6628,25 @@ public class MainActivity extends Activity {
         infoCol.addView(detailMetaTv);
 
         detailPlaytimeTv = new TextView(this);
-        detailPlaytimeTv.setTextColor(COL_MUTED);
+        detailPlaytimeTv.setTextColor(Color.parseColor("#CBD5E1"));
         detailPlaytimeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 12);
         detailPlaytimeTv.setPadding(0, dp(4), 0, dp(8));
         infoCol.addView(detailPlaytimeTv);
 
-        // Action pills row (horizontally scrollable so pills never clip on narrow screens)
+        // Action pills row (full-width below cover in portrait so nothing ever clips!)
         HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
         actionsScroll.setHorizontalScrollBarEnabled(false);
         actionsScroll.setFocusable(false);
         actionsScroll.setDefaultFocusHighlightEnabled(false);
-        infoCol.addView(actionsScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (isPortrait) {
+            LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            asLp.topMargin = dp(12);
+            headerContent.addView(actionsScroll, asLp);
+        } else {
+            infoCol.addView(actionsScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -6338,9 +6659,10 @@ public class MainActivity extends Activity {
             closeGameDetails();
             if (e != null) launchEntry(e, (activeTab == TAB_GAMES) || e.isGame);
         });
+        attachPressFeedback(detailPlayBtn);
         actions.addView(detailPlayBtn);
 
-        detailFavBtn = makeDetailActionBtn("FAVORITE", Color.parseColor("#FF243244"), v -> {
+        detailFavBtn = makeDetailActionBtn("FAVORITE", Color.parseColor("#AA1E2B3C"), v -> {
             if (detailEntry == null) return;
             boolean added = DeXAutoService.toggleFavorite(this, detailEntry.pkg);
             refreshDetailFavButton();
@@ -6349,41 +6671,45 @@ public class MainActivity extends Activity {
             rebuildFilteredLists();
             rebuildCarousel();
         });
+        attachPressFeedback(detailFavBtn);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.leftMargin = dp(8);
+        flp.leftMargin = dp(isCompact ? 6 : 8);
         actions.addView(detailFavBtn, flp);
 
-        detailArtBtn = makeDetailActionBtn("ARTWORK", Color.parseColor("#FF243244"), v -> {
+        detailArtBtn = makeDetailActionBtn("ARTWORK", Color.parseColor("#AA1E2B3C"), v -> {
             AppEntry e = detailEntry;
             closeGameDetails();
             if (e != null) openArtPicker(e, 0);
         });
+        attachPressFeedback(detailArtBtn);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        alp.leftMargin = dp(8);
+        alp.leftMargin = dp(isCompact ? 6 : 8);
         actions.addView(detailArtBtn, alp);
 
-        detailScrapeBtn = makeDetailActionBtn("SCRAPE", Color.parseColor("#FF243244"), v -> {
+        detailScrapeBtn = makeDetailActionBtn("SCRAPE", Color.parseColor("#AA1E2B3C"), v -> {
             if (detailEntry != null) scrapeSingleGameFromDetails(detailEntry);
         });
+        attachPressFeedback(detailScrapeBtn);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.leftMargin = dp(8);
+        slp.leftMargin = dp(isCompact ? 6 : 8);
         actions.addView(detailScrapeBtn, slp);
 
         detailUpdateBtn = makeDetailActionBtn("UPDATE", Color.parseColor("#FFB45309"), v -> {
             if (detailEntry != null) handleGameUpdateAction(detailEntry);
         });
+        attachPressFeedback(detailUpdateBtn);
         detailUpdateBtn.setVisibility(View.GONE);
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ulp.leftMargin = dp(8);
+        ulp.leftMargin = dp(isCompact ? 6 : 8);
         actions.addView(detailUpdateBtn, ulp);
 
         TextView closeX = new TextView(this);
         closeX.setText("X");
-        closeX.setTextColor(COL_MUTED);
+        closeX.setTextColor(Color.parseColor("#CBD5E1"));
         closeX.setTypeface(Typeface.DEFAULT_BOLD);
         closeX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         closeX.setPadding(dp(10), dp(4), dp(4), dp(4));
@@ -6395,11 +6721,13 @@ public class MainActivity extends Activity {
         // Scrollable synopsis + screenshot + metadata sources + all per-game options
         detailScroll = new ScrollView(this);
         detailScroll.setVerticalScrollBarEnabled(false);
+        detailScroll.setVerticalFadingEdgeEnabled(true);
+        detailScroll.setFadingEdgeLength(dp(22));
         detailScroll.setFocusable(false);
         detailScroll.setDefaultFocusHighlightEnabled(false);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        svLp.topMargin = dp(14);
+        svLp.topMargin = dp(12);
         card.addView(detailScroll, svLp);
 
         LinearLayout bodyCol = new LinearLayout(this);
@@ -6580,9 +6908,19 @@ public class MainActivity extends Activity {
         ohLp.bottomMargin = dp(6);
         bodyCol.addView(detailOptionsHdr, ohLp);
 
+        detailOptionsWrap = new FrameLayout(this);
+        detailOptionsWrap.setClipChildren(false);
+        detailFocusPill = new View(this);
+        detailFocusPill.setBackground(roundBg(COL_TEXT, 8, 0, 0));
+        detailFocusPill.setVisibility(View.GONE);
+        detailOptionsWrap.addView(detailFocusPill, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+
         detailOptionsCol = new LinearLayout(this);
         detailOptionsCol.setOrientation(LinearLayout.VERTICAL);
-        bodyCol.addView(detailOptionsCol, new LinearLayout.LayoutParams(
+        detailOptionsWrap.addView(detailOptionsCol, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bodyCol.addView(detailOptionsWrap, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         detailFooterTv = new TextView(this);
@@ -6604,9 +6942,9 @@ public class MainActivity extends Activity {
         tv.setText(label);
         tv.setTextColor(COL_TEXT);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10 : 11.5f);
-        tv.setLetterSpacing(0.08f);
-        tv.setPadding(dp(isCompact ? 10 : 14), dp(isCompact ? 7 : 9), dp(isCompact ? 10 : 14), dp(isCompact ? 7 : 9));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 11.5f);
+        tv.setLetterSpacing(isCompact ? 0.04f : 0.08f);
+        tv.setPadding(dp(isCompact ? 8 : 14), dp(isCompact ? 7 : 9), dp(isCompact ? 8 : 14), dp(isCompact ? 7 : 9));
         tv.setBackground(roundBg(bg, 6, COL_STEAM_HAIRLINE, 1));
         tv.setFocusable(false);
         tv.setDefaultFocusHighlightEnabled(false);
@@ -6853,6 +7191,15 @@ public class MainActivity extends Activity {
         renderDetailOptions();
     }
 
+    private void slideDetailOptionsWrap(int dir) {
+        if (detailOptionsWrap == null || dir == 0) return;
+        detailOptionsWrap.animate().cancel();
+        detailOptionsWrap.setTranslationX(dir * dp(24));
+        detailOptionsWrap.setAlpha(0f);
+        detailOptionsWrap.animate().translationX(0f).alpha(1f)
+            .setDuration(180L).setInterpolator(new DecelerateInterpolator(2.2f)).start();
+    }
+
     private void updateDetailOptionFocus(boolean scrollToFocus) {
         if (detailPlayBtn != null) {
             detailPlayBtn.setBackground(roundBg(COL_GREEN, 6,
@@ -6867,17 +7214,22 @@ public class MainActivity extends Activity {
             TextView badge = detailOptionBadges.get(i);
             lbl.setTextColor(sel ? COL_BG_DARK : Color.parseColor("#DCE3EC"));
             row.setBackground(sel
-                ? roundBg(COL_TEXT, 6, 0, 0)
-                : roundBg(Color.parseColor("#FF1C2532"), 6, Color.parseColor("#FF2A3544"), 1));
+                ? null
+                : roundBg(Color.parseColor("#7A182230"), 8, Color.parseColor("#22FFFFFF"), 1));
             stylePill(badge, me.active, me.pillOn, me.pillOff, sel);
+        }
+        if (detailFocusIdx >= 0 && detailFocusIdx < detailOptionRows.size()) {
+            animateFocusPill(detailFocusPill, detailOptionRows.get(detailFocusIdx), !scrollToFocus);
+        } else if (detailFocusPill != null) {
+            detailFocusPill.setVisibility(View.GONE);
         }
         if (scrollToFocus && detailScroll != null) {
             if (detailFocusIdx < 0) {
                 detailScroll.post(() -> detailScroll.smoothScrollTo(0, 0));
-            } else if (detailFocusIdx < detailOptionRows.size() && detailOptionsCol != null) {
+            } else if (detailFocusIdx < detailOptionRows.size() && detailOptionsWrap != null) {
                 final View row = detailOptionRows.get(detailFocusIdx);
                 detailScroll.post(() -> {
-                    int rowTop = detailOptionsCol.getTop() + row.getTop();
+                    int rowTop = detailOptionsWrap.getTop() + row.getTop();
                     int targetY = rowTop - Math.max(0, (detailScroll.getHeight() - row.getHeight()) / 2);
                     detailScroll.smoothScrollTo(0, Math.max(0, targetY));
                 });
@@ -6946,6 +7298,7 @@ public class MainActivity extends Activity {
                 playSfx(sfxTabId, 0.45f, 1.05f);
                 renderDetailOptions();
                 updateDetailOptionFocus(true);
+                slideDetailOptionsWrap(1);
                 break;
             case "launch_back":
                 detailLaunchSubmenu = false;
@@ -6953,6 +7306,7 @@ public class MainActivity extends Activity {
                 playSfx(sfxMenuBackId, 0.45f, 1.0f);
                 renderDetailOptions();
                 updateDetailOptionFocus(true);
+                slideDetailOptionsWrap(-1);
                 break;
             case "launch_fs":
             case "launch_audio":
@@ -7270,6 +7624,29 @@ public class MainActivity extends Activity {
         if (!gLocked) refreshDetailScraperStatus();
         updateDetailFooterText();
 
+        if (detailHeroBannerIv != null) {
+            String bannerPath = (entry.media.heroBg != null) ? entry.media.heroBg
+                : ((entry.media.wideGrid != null) ? entry.media.wideGrid : entry.media.portraitGrid);
+            if (bannerPath != null) {
+                final String bPkg = entry.pkg;
+                pool.execute(() -> {
+                    Bitmap b = decodeSampled(bannerPath, 960, 420, false);
+                    ui.post(() -> {
+                        if (!detailOpen || detailEntry == null || !bPkg.equals(detailEntry.pkg)) return;
+                        if (b != null) {
+                            detailHeroBannerIv.setImageBitmap(b);
+                            detailHeroBannerIv.setVisibility(View.VISIBLE);
+                        } else {
+                            detailHeroBannerIv.setVisibility(View.GONE);
+                        }
+                    });
+                });
+            } else {
+                detailHeroBannerIv.setImageDrawable(null);
+                detailHeroBannerIv.setVisibility(View.GONE);
+            }
+        }
+
         GameMetadata meta = GameMetadata.load(entry.pkg);
         StringBuilder mb = new StringBuilder(entry.tag);
         int pStat = CollectionManager.getPlayStatus(this, entry.pkg);
@@ -7477,13 +7854,24 @@ public class MainActivity extends Activity {
         }
 
         renderDetailOptions();
+        syncOverlayBackdropBlur();
 
         if (!alreadyOpen) {
             if (detailScroll != null) detailScroll.post(() -> detailScroll.scrollTo(0, 0));
             playSfx(sfxMenuOpenId, 0.48f, 1.0f);
+            detailOverlay.animate().cancel();
             detailOverlay.setAlpha(0f);
             detailOverlay.setVisibility(View.VISIBLE);
-            detailOverlay.animate().alpha(1f).setDuration(160L).start();
+            detailOverlay.animate().alpha(1f).setDuration(190L).start();
+            if (detailCard != null) {
+                detailCard.animate().cancel();
+                detailCard.setScaleX(0.94f);
+                detailCard.setScaleY(0.94f);
+                detailCard.setTranslationY(dp(18));
+                detailCard.setAlpha(0f);
+                detailCard.animate().scaleX(1f).scaleY(1f).translationY(0f).alpha(1f)
+                    .setDuration(210L).setInterpolator(new DecelerateInterpolator(2.2f)).start();
+            }
         }
     }
 
@@ -7491,8 +7879,20 @@ public class MainActivity extends Activity {
         if (!detailOpen) return;
         detailOpen = false;
         detailLaunchSubmenu = false;
+        syncOverlayBackdropBlur();
         playSfx(sfxMenuBackId, 0.45f, 1.0f);
-        if (detailOverlay != null) detailOverlay.setVisibility(View.GONE);
+        if (detailOverlay != null) {
+            detailOverlay.animate().cancel();
+            if (detailCard != null) {
+                detailCard.animate().cancel();
+                detailCard.animate().scaleX(0.96f).scaleY(0.96f).translationY(dp(10))
+                    .setDuration(140L).setInterpolator(new DecelerateInterpolator()).start();
+            }
+            detailOverlay.animate().alpha(0f).setDuration(140L)
+                .withEndAction(() -> {
+                    if (!detailOpen && detailOverlay != null) detailOverlay.setVisibility(View.GONE);
+                }).start();
+        }
     }
 
     private String formatRelativeTime(long tsMs) {
@@ -7632,7 +8032,8 @@ public class MainActivity extends Activity {
         playSfx(sfxMenuOpenId, 0.48f, 1.0f);
         artOverlay.setAlpha(0f);
         artOverlay.setVisibility(View.VISIBLE);
-        artOverlay.animate().alpha(1f).setDuration(160L).start();
+        syncOverlayBackdropBlur();
+        artOverlay.animate().alpha(1f).setDuration(180L).start();
         loadArtSlot(slotIdx);
     }
 
@@ -7640,6 +8041,7 @@ public class MainActivity extends Activity {
         if (!artOpen) return;
         artOpen = false;
         artFetchGen++;
+        syncOverlayBackdropBlur();
         playSfx(sfxMenuBackId, 0.45f, 1.0f);
         if (artOverlay != null) artOverlay.setVisibility(View.GONE);
     }
@@ -8069,6 +8471,7 @@ public class MainActivity extends Activity {
         mediaTitleTv.setText(title != null ? title : "Media");
         playSfx(sfxMenuOpenId, 0.48f, 1.0f);
         mediaOverlay.setVisibility(View.VISIBLE);
+        syncOverlayBackdropBlur();
         showCurrentMediaItem();
     }
 
@@ -8113,6 +8516,7 @@ public class MainActivity extends Activity {
         mediaOpen = false;
         try { if (mediaVideo != null) mediaVideo.stopPlayback(); } catch (Throwable ignored) {}
         if (mediaOverlay != null) mediaOverlay.setVisibility(View.GONE);
+        syncOverlayBackdropBlur();
         playSfx(sfxMenuBackId, 0.45f, 1.0f);
     }
 
@@ -8120,12 +8524,13 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildSearchOverlay() {
         FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(Color.parseColor("#F006090F"));
+        overlay.setBackgroundColor(Color.parseColor("#B006090F"));
         overlay.setClickable(true);
         overlay.setFocusable(false);
         overlay.setDefaultFocusHighlightEnabled(false);
 
         LinearLayout col = new LinearLayout(this);
+        searchCard = col;
         col.setOrientation(LinearLayout.VERTICAL);
         int p = dp(isCompact ? 14 : 28);
         col.setPadding(p, dp(isCompact ? 12 : 22), p, dp(isCompact ? 12 : 18));
@@ -8227,13 +8632,30 @@ public class MainActivity extends Activity {
         updateAlphaChipVisuals();
         refreshSearchResults();
         playSfx(sfxMenuOpenId, 0.48f, 1.0f);
+        syncOverlayBackdropBlur();
+        searchOverlay.animate().cancel();
+        searchOverlay.setAlpha(0f);
         searchOverlay.setVisibility(View.VISIBLE);
+        searchOverlay.animate().alpha(1f).setDuration(180L).start();
+        if (searchCard != null) {
+            searchCard.animate().cancel();
+            searchCard.setTranslationY(dp(14));
+            searchCard.animate().translationY(0f).setDuration(180L)
+                .setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        }
     }
 
     private void closeSearchOverlay() {
         if (!searchOpen) return;
         searchOpen = false;
-        if (searchOverlay != null) searchOverlay.setVisibility(View.GONE);
+        syncOverlayBackdropBlur();
+        if (searchOverlay != null) {
+            searchOverlay.animate().cancel();
+            searchOverlay.animate().alpha(0f).setDuration(130L)
+                .withEndAction(() -> {
+                    if (!searchOpen && searchOverlay != null) searchOverlay.setVisibility(View.GONE);
+                }).start();
+        }
         try {
             android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -8352,12 +8774,13 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildStatsOverlay() {
         FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(Color.parseColor("#F006090F"));
+        overlay.setBackgroundColor(Color.parseColor("#B006090F"));
         overlay.setClickable(true);
         overlay.setFocusable(false);
         overlay.setDefaultFocusHighlightEnabled(false);
 
         LinearLayout col = new LinearLayout(this);
+        statsCard = col;
         col.setOrientation(LinearLayout.VERTICAL);
         int p = dp(isCompact ? 14 : 30);
         col.setPadding(p, dp(isCompact ? 12 : 24), p, dp(isCompact ? 12 : 20));
@@ -8402,13 +8825,30 @@ public class MainActivity extends Activity {
         StatsDashboardHelper.Summary s = StatsDashboardHelper.compute(this, items);
         StatsDashboardHelper.populateView(this, statsBodyCol, s, currentAccentColor, isCompact);
         playSfx(sfxMenuOpenId, 0.48f, 1.0f);
+        syncOverlayBackdropBlur();
+        statsOverlay.animate().cancel();
+        statsOverlay.setAlpha(0f);
         statsOverlay.setVisibility(View.VISIBLE);
+        statsOverlay.animate().alpha(1f).setDuration(180L).start();
+        if (statsCard != null) {
+            statsCard.animate().cancel();
+            statsCard.setTranslationY(dp(14));
+            statsCard.animate().translationY(0f).setDuration(180L)
+                .setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        }
     }
 
     private void closeStatsOverlay() {
         if (!statsOpen) return;
         statsOpen = false;
-        if (statsOverlay != null) statsOverlay.setVisibility(View.GONE);
+        syncOverlayBackdropBlur();
+        if (statsOverlay != null) {
+            statsOverlay.animate().cancel();
+            statsOverlay.animate().alpha(0f).setDuration(130L)
+                .withEndAction(() -> {
+                    if (!statsOpen && statsOverlay != null) statsOverlay.setVisibility(View.GONE);
+                }).start();
+        }
         playSfx(sfxMenuBackId, 0.45f, 1.0f);
     }
 

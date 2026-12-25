@@ -225,6 +225,7 @@ public class ScreenScraperClient {
     }
 
     public static boolean scrapeTrailerOnly(Context ctx, String pkg, String title, int systemId) {
+        if (systemId <= 0) return false;
         Credentials creds = getCredentials(ctx);
         if (!creds.isConfigured()) return false;
         try {
