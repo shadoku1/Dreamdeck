@@ -175,7 +175,8 @@ public class ScreenScraperClient {
         Credentials creds = getCredentials(ctx);
         if (!creds.isConfigured()) return false;
         try {
-            JSONObject jeu = queryJeu(creds, title, systemId);
+            String canon = NintendoTrailerScraper.canonicalGameTitle(pkg, title);
+            JSONObject jeu = queryJeu(creds, canon, systemId);
             if (jeu == null) return false;
 
             File dir = ArtworkScraper.ensurePkgDirPublic(pkg);
@@ -229,7 +230,8 @@ public class ScreenScraperClient {
         Credentials creds = getCredentials(ctx);
         if (!creds.isConfigured()) return false;
         try {
-            JSONObject jeu = queryJeu(creds, title, systemId);
+            String canon = NintendoTrailerScraper.canonicalGameTitle(pkg, title);
+            JSONObject jeu = queryJeu(creds, canon, systemId);
             if (jeu == null) return false;
             JSONArray medias = jeu.optJSONArray("medias");
             if (medias == null) return false;

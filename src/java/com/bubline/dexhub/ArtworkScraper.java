@@ -452,16 +452,16 @@ public class ArtworkScraper {
     public static boolean downloadVideoPublic(String urlStr, File dir, String baseName) {
         HttpURLConnection conn = null;
         FileOutputStream fos = null;
+        File tmp = new File(dir, baseName + ".mp4.tmp");
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(10_000);
-            conn.setReadTimeout(20_000);
+            conn.setReadTimeout(35_000);
             conn.setRequestProperty("User-Agent", "DreamDeck/8.0");
             if (conn.getResponseCode() != 200) return false;
             File target = new File(dir, baseName + ".mp4");
-            File tmp = new File(dir, baseName + ".mp4.tmp");
             InputStream is = conn.getInputStream();
             fos = new FileOutputStream(tmp);
             byte[] buf = new byte[16384];
@@ -484,12 +484,56 @@ public class ArtworkScraper {
             if (target.exists()) target.delete();
             return tmp.renameTo(target);
         } catch (Throwable t) {
+            try { if (tmp.exists()) tmp.delete(); } catch (Throwable ignored) {}
             return false;
         } finally {
             if (fos != null) {
                 try { fos.close(); } catch (Throwable ignored) {}
             }
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static boolean importLocalVideo(Context ctx, String pkg, InputStream in) {
+        if (in == null || pkg == null || pkg.isEmpty()) return false;
+        init(ctx);
+        File dir = ensurePkgDir(pkg);
+        if (dir == null) return false;
+        File tmp = new File(dir, "video.mp4.tmp");
+        File target = new File(dir, "video.mp4");
+        FileOutputStream fos = null;
+        try {
+            fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[16384];
+            long total = 0L;
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                fos.write(buf, 0, r);
+                total += r;
+                if (total > 50L * 1024L * 1024L) { // 50 MB cap for local import
+                    throw new RuntimeException("Video too large (max 50 MB)");
+                }
+            }
+            fos.close();
+            fos = null;
+            in.close();
+            if (total < 10_000L) {
+                tmp.delete();
+                return false;
+            }
+            if (target.exists()) target.delete();
+            boolean ok = tmp.renameTo(target);
+            if (ok) {
+                DeXAutoService.clearTrailerMiss(ctx, pkg);
+            }
+            return ok;
+        } catch (Throwable t) {
+            try { if (tmp.exists()) tmp.delete(); } catch (Throwable ignored) {}
+            return false;
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -825,13 +869,26 @@ public class ArtworkScraper {
                         }
                     }
                     // Engine 2: Zero-key Steam Store Search + Valve CDN + appdetails metadata & preview trailer
-                    boolean stillNeedsVideo = (resolveVideo(t.pkg) == null);
+                    boolean stillNeedsVideo = (resolveVideo(t.pkg) == null)
+                        && (forceOverwrite || !DeXAutoService.isTrailerMissRecent(ctx, t.pkg));
                     if (!gotAny || forceOverwrite || needsMeta || stillNeedsVideo) {
                         MediaPaths afterSgdb = resolveMedia(t.pkg);
                         if (forceOverwrite || afterSgdb.needsScrape() || needsMeta || stillNeedsVideo) {
                             boolean gotSteam = scrapeViaSteamStore(t.pkg, t.title, forceOverwrite, afterSgdb);
                             gotAny = gotAny || gotSteam;
                         }
+                    }
+                    // Engine 2b: Zero-key official Nintendo US eShop CDN trailer fallback
+                    if (resolveVideo(t.pkg) == null
+                        && (forceOverwrite || !DeXAutoService.isTrailerMissRecent(ctx, t.pkg))) {
+                        if (NintendoTrailerScraper.scrapeTrailer(t.pkg, t.title)) {
+                            gotAny = true;
+                        }
+                    }
+                    if (resolveVideo(t.pkg) != null) {
+                        DeXAutoService.clearTrailerMiss(ctx, t.pkg);
+                    } else if (needsVideo) {
+                        DeXAutoService.setTrailerMissMs(ctx, t.pkg, System.currentTimeMillis());
                     }
                     // Engine 3: Free zero-key open metadata (Wikipedia + Play Store fallback) for missing descriptions
                     if (forceOverwrite || GameMetadata.load(t.pkg).description.isEmpty()) {
@@ -904,10 +961,11 @@ public class ArtworkScraper {
             return;
         }
         new Thread(() -> {
+            DeXAutoService.clearTrailerMiss(ctx, target.pkg);
             boolean found = false;
             String source = null;
             try {
-                if (ScreenScraperClient.isConfigured(ctx)) {
+                if (ScreenScraperClient.isConfigured(ctx) && target.ssSystemId > 0) {
                     if (ScreenScraperClient.scrapeTrailerOnly(ctx, target.pkg, target.title, target.ssSystemId)) {
                         found = true;
                         source = "ScreenScraper";
@@ -917,6 +975,10 @@ public class ArtworkScraper {
                     found = true;
                     source = "Steam";
                 }
+                if (!found && NintendoTrailerScraper.scrapeTrailer(target.pkg, target.title)) {
+                    found = true;
+                    source = "Nintendo eShop";
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "Trailer scrape error for " + target.title + ": " + t.getMessage());
             }
@@ -924,8 +986,8 @@ public class ArtworkScraper {
             final String fDetail = found
                 ? source
                 : (ScreenScraperClient.isConfigured(ctx)
-                    ? "No trailer found on ScreenScraper or Steam"
-                    : "No Steam trailer found (set up ScreenScraper for console/retro trailers)");
+                    ? "No trailer found on ScreenScraper, Steam, or Nintendo eShop"
+                    : "No trailer on Steam or Nintendo eShop (set up ScreenScraper or import local .mp4)");
             if (cb != null) {
                 UI.post(() -> cb.onComplete(fFound, fDetail));
             }
@@ -1165,8 +1227,8 @@ public class ArtworkScraper {
                 continue;
             }
 
-            // Tier 3: best word-overlap score (penalizing extra words and unrequested sequel tags)
-            if (!hasWordOverlap(query, name)) continue;
+            // Tier 3: strict word-coverage match (all query words required; no sequel/spinoff false positives)
+            if (qWords.isEmpty()) continue;
             Set<String> nWords = sigWords(name);
             int shared = 0;
             int extra = 0;
@@ -1174,13 +1236,22 @@ public class ArtworkScraper {
                 if (qWords.contains(w)) shared++;
                 else extra++;
             }
-            int score = shared * 10 - extra * 3;
+            if (shared < qWords.size()) continue;
+            if (qWords.size() == 1 && extra > 0) continue;
+            boolean hasSeqMismatch = false;
             for (String sq : sequels) {
-                if (hasToken(normN, sq) && !hasToken(normQ, sq)) {
-                    score -= 15;
+                if (hasToken(normN, sq) != hasToken(normQ, sq)) {
+                    hasSeqMismatch = true;
+                    break;
                 }
             }
-            if (score > bestScore) {
+            if (hasSeqMismatch) continue;
+            if (qWords.size() >= 2 && extra > 0) {
+                boolean isPrefOrSuf = normN.startsWith(normQ + " ") || normN.endsWith(" " + normQ);
+                if (!isPrefOrSuf || extra > 2) continue;
+            }
+            int score = shared * 10 - extra * 3;
+            if (score > 0 && score > bestScore) {
                 bestScore = score;
                 tier3Id = id;
             }

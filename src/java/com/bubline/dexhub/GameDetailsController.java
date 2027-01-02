@@ -154,6 +154,7 @@ class GameDetailsController {
     String detailScrapingPkg = null;
     boolean detailScrapingTrailer = false;
     String detailScrapingTrailerPkg = null;
+    String pendingTrailerPkg = null;
     final Set<String> attemptedOpenDescPkgs = new HashSet<>();
 
     FrameLayout buildGameDetailsOverlay() {
@@ -755,6 +756,7 @@ class GameDetailsController {
                 busyVid || hasVid,
                 busyVid ? "BUSY" : "CACHED",
                 "FETCH"));
+            addDetailOptionRow(new MenuEntry("import_trailer", "Import Local Trailer", false, "MP4", "MP4"));
             addDetailOptionRow(new MenuEntry("edit_title", "Edit Display Title",
                 !DeXAutoService.getCustomTitle(a, entry.pkg).isEmpty(), "CUSTOM", "EDIT"));
             addDetailOptionRow(new MenuEntry("edit_tag", "Edit Platform Tag",
@@ -975,6 +977,9 @@ class GameDetailsController {
             case "scrape_trailer":
                 scrapeSingleTrailerFromDetails(cur);
                 break;
+            case "import_trailer":
+                a.openLocalTrailerPicker(cur.pkg);
+                break;
             case "edit_title":
                 a.dialogs.showEditTitleDialog(cur);
                 break;
@@ -1108,7 +1113,7 @@ class GameDetailsController {
         Toast.makeText(a, "Searching for " + targetTitle + " trailer...", Toast.LENGTH_SHORT).show();
 
         ArtworkScraper.ScrapeTarget target = new ArtworkScraper.ScrapeTarget(
-            targetPkg, targetTitle, RomScanner.guessScreenScraperSystemId(e.tag, e.romPath), e.tag);
+            targetPkg, targetTitle, RomScanner.guessScreenScraperSystemId(targetPkg, e.tag, e.romPath), e.tag);
         ArtworkScraper.scrapeTrailerAsync(a, target, (found, detail) -> {
             detailScrapingTrailer = false;
             detailScrapingTrailerPkg = null;

@@ -224,6 +224,7 @@ public class MainActivity extends Activity {
     static final int REQ_IMPORT_WP = 9001;
     static final int REQ_PICK_ROM_FOLDER = 9002;
     static final int REQ_IMPORT_ART = 9003;
+    static final int REQ_IMPORT_TRAILER = 9004;
     static final String EXTRA_SKIP_BOOT = "skip_boot_anim";
     VideoWallpaperView previewVideoView;
     Runnable pendingPreviewRunnable;
@@ -2010,6 +2011,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    void openLocalTrailerPicker(String pkg) {
+        gameDetails.pendingTrailerPkg = pkg;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/mp4");
+            startActivityForResult(intent, REQ_IMPORT_TRAILER);
+        } catch (Throwable t) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.setType("video/*");
+                startActivityForResult(fallback, REQ_IMPORT_TRAILER);
+            } catch (Throwable t2) {
+                Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
     void openLocalWallpaperPicker() {
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2064,6 +2083,37 @@ public class MainActivity extends Activity {
                                 Toast.makeText(MainActivity.this, "Custom artwork applied!", Toast.LENGTH_SHORT).show();
                             } else {
                                 Toast.makeText(MainActivity.this, "Failed to import image", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    } catch (final Throwable t) {
+                        ui.post(() -> Toast.makeText(MainActivity.this,
+                            "Import failed: " + t.getMessage(), Toast.LENGTH_SHORT).show());
+                    }
+                });
+            }
+            return;
+        }
+        if (requestCode == REQ_IMPORT_TRAILER && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            final String pkg = gameDetails.pendingTrailerPkg;
+            if (pkg != null) {
+                Toast.makeText(this, "Importing local trailer...", Toast.LENGTH_SHORT).show();
+                pool.execute(() -> {
+                    try {
+                        InputStream is = getContentResolver().openInputStream(uri);
+                        final boolean ok = ArtworkScraper.importLocalVideo(MainActivity.this, pkg, is);
+                        ui.post(() -> {
+                            if (ok) {
+                                stopPreviewVideo();
+                                activePreviewPath = null;
+                                Toast.makeText(MainActivity.this, "Local trailer imported!", Toast.LENGTH_SHORT).show();
+                                if (gameDetails.detailOpen && gameDetails.detailEntry != null && pkg.equals(gameDetails.detailEntry.pkg)) {
+                                    gameDetails.openGameDetails(gameDetails.detailEntry);
+                                } else if (gameDetails.detailOpen) {
+                                    gameDetails.renderDetailOptions();
+                                }
+                            } else {
+                                Toast.makeText(MainActivity.this, "Failed to import trailer", Toast.LENGTH_SHORT).show();
                             }
                         });
                     } catch (final Throwable t) {

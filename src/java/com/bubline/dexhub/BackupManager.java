@@ -61,6 +61,7 @@ public class BackupManager {
         if ("ss_pass".equals(key) || "ss_dev_pass".equals(key)) return true;
         if ("guest_pin_hash".equals(key) || "guest_pin_salt".equals(key)) return true;
         if (key.startsWith("active_session_")) return true;
+        if (key.startsWith("trailer_miss_")) return true;
         return false;
     }
 

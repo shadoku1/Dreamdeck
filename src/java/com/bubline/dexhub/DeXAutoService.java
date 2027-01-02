@@ -34,6 +34,8 @@ public class DeXAutoService extends AccessibilityService {
     private static final String KEY_AUTO_FULLSCREEN = "auto_fullscreen";
     private static final String KEY_UI_SOUNDS = "ui_sounds";
     private static final String KEY_BACKDROP_MODE = "backdrop_mode"; // 0=LIVE, 1=BLEND, 2=STATIC
+    private static final String KEY_TRAILER_MISS_PREFIX = "trailer_miss_";
+    private static final long TRAILER_MISS_COOLDOWN_MS = 7L * 86_400_000L;
     private static final String SELF_PKG = "com.bubline.dexhub";
     private static final String PEANUTS_PKG = "dev.nxnative.android.peanuts";
     private static final String DOLPHIN_PKG = "org.dolphinemu.dolphinemu";
@@ -413,6 +415,26 @@ public class DeXAutoService extends AccessibilityService {
 
     public static void setLibraryLayout(Context ctx, int layout) {
         prefs(ctx).edit().putInt(KEY_LIBRARY_LAYOUT, layout).apply();
+    }
+
+    public static long getTrailerMissMs(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return 0L;
+        return prefs(ctx).getLong(KEY_TRAILER_MISS_PREFIX + pkg, 0L);
+    }
+
+    public static void setTrailerMissMs(Context ctx, String pkg, long ms) {
+        if (pkg == null || pkg.isEmpty()) return;
+        prefs(ctx).edit().putLong(KEY_TRAILER_MISS_PREFIX + pkg, ms).apply();
+    }
+
+    public static void clearTrailerMiss(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        prefs(ctx).edit().remove(KEY_TRAILER_MISS_PREFIX + pkg).apply();
+    }
+
+    public static boolean isTrailerMissRecent(Context ctx, String pkg) {
+        long ts = getTrailerMissMs(ctx, pkg);
+        return ts > 0L && (System.currentTimeMillis() - ts) < TRAILER_MISS_COOLDOWN_MS;
     }
 
     public static Set<String> getPlayDays(Context ctx) {

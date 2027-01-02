@@ -391,9 +391,11 @@ class LibraryLaunchController {
     void triggerAutoScrape(boolean showToast) {
         List<ArtworkScraper.ScrapeTarget> targets = new ArrayList<>();
         for (AppEntry e : a.rawGames) {
-            if (showToast || e.media.needsScrape()) {
+            boolean needVid = ArtworkScraper.resolveVideo(e.pkg) == null
+                && !DeXAutoService.isTrailerMissRecent(a, e.pkg);
+            if (showToast || e.media.needsScrape() || needVid) {
                 targets.add(new ArtworkScraper.ScrapeTarget(
-                    e.pkg, e.title, RomScanner.guessScreenScraperSystemId(e.tag, e.romPath), e.tag));
+                    e.pkg, e.title, RomScanner.guessScreenScraperSystemId(e.pkg, e.tag, e.romPath), e.tag));
             }
         }
         if (targets.isEmpty()) return;

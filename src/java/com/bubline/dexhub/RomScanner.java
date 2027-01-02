@@ -179,6 +179,24 @@ public class RomScanner {
         }
     }
 
+    public static int guessScreenScraperSystemId(String pkg, String tag, String romPath) {
+        if (pkg != null) {
+            String lp = pkg.trim().toLowerCase(Locale.US);
+            if (lp.equals("com.mhgu.recomp")) return 225;
+            if (lp.equals("com.linkzenic.soh") || lp.contains("2ship")) return 14;
+            if (lp.equals("org.wwhdrecomp.wwhd")) return 18;
+            if (lp.equals("com.bubline.mkwdeluxex")) return 16;
+            if (lp.equals("com.bubline.totk")
+                || lp.equals("com.bubline.smo")
+                || lp.equals("com.bubline.metroidprime")
+                || lp.equals("com.bubline.burnout")
+                || lp.equals("com.bubline.mcd2")) {
+                return 225;
+            }
+        }
+        return guessScreenScraperSystemId(tag, romPath);
+    }
+
     public static int guessScreenScraperSystemId(String tag, String romPath) {
         if (tag != null) {
             String up = tag.trim().toUpperCase(Locale.US);
